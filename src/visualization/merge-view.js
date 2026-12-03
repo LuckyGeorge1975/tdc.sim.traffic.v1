@@ -6,8 +6,9 @@ import {desiredLaneSpeed, laneSpeedKmh} from './lane-speed.js';
 export {advanceVehicle} from './merge-motion.js';
 
 export class MergeView {
-  constructor(canvas) {
+  constructor(canvas, onActivity) {
     this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.running = false; this.frame = null; this.playbackRate = 1;
+    this.onActivity = onActivity;
     this.observer = new ResizeObserver(() => this.draw()); this.observer.observe(canvas);
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
@@ -16,7 +17,8 @@ export class MergeView {
     this.data = data;
     this.canvas.style.height = Math.min(410, Math.max(210, data.maximum*52+56))+'px';
     const signature = JSON.stringify([data.id,data.maximum,data.approach,data.open,data.kind,data.side,data.shift,data.strategy,data.compositionKey]);
-    if (signature !== this.signature) { this.signature = signature; this.reset(); }
+    if (signature !== this.signature) { this.signature = signature; this.awaitingScenario = Boolean(data.pending); this.reset(); }
+    else if (this.awaitingScenario && !data.pending) { this.awaitingScenario = false; this.reset(); }
     else {
       this.mix = laneComposition(this.approach,data.heavyShare);
       if (!data.pending && (previous?.time !== data.time || previous?.vehicles !== data.vehicles)) this.reconcileStock();
@@ -42,13 +44,15 @@ export class MergeView {
   reset() {
     if (!this.data) return;
     const d = this.data;
-    this.clock = 0; this.last = null; this.nextVehicleId = 0; this.length = Math.max(500, d.length);
+    this.clock = 0; this.last = null; this.nextVehicleId = 0; this.completedMerges = 0; this.length = Math.max(500, d.length);
     this.approach = d.approach;
     this.mix = laneComposition(this.approach, d.heavyShare);
     this.stages = mergeStages(d, d.strategy).map(stage => ({...stage, gate: stage.gate*this.length, end: stage.end*this.length}));
     this.queues = Array.from({length: this.approach}, () => []); this.moving = [];
     this.arrivals = Array(this.approach).fill(0); this.truckCounter = Array(this.approach).fill(0); this.pendingVehicles = Array(this.approach).fill(null);
     this.tokens = this.stages.map(() => 0); this.turn = this.stages.map(() => -1); this.burst = this.stages.map(() => 0);
+    this.gapRequests = this.stages.map(() => null);
+    this.waitSince = this.stages.map(() => null);
     this.served = this.stages.map(() => new Set());
     const stock = Math.min(150, Math.max(0, Math.round(d.vehicles || 0)));
     this.particleWeight = Math.max(1,(d.vehicles || 0)/Math.max(1,stock));
@@ -56,7 +60,8 @@ export class MergeView {
     for (let lane = 0; lane < this.approach; lane++) {
       const initialSpeed = desiredLaneSpeed(d,lane);
       const count = Math.floor(stock/this.approach)+(lane < stock%this.approach ? 1 : 0);
-      const gate = this.nextStage({passed: -1}, lane)?.gate ?? (d.open ? this.length : this.length*.86);
+      const gate = this.stages.find(stage => stage.closing === lane)?.gate
+        ?? this.stages.at(-1)?.gate ?? (d.open ? this.length : this.length*.86);
       const stopped = Math.min(count,Math.floor(waiting/this.approach)+(lane < waiting%this.approach ? 1 : 0));
       let end = gate-2;
       for (let k = 0; k < stopped; k++) {
@@ -73,6 +78,22 @@ export class MergeView {
         this.queues[lane].push(vehicle);
       }
       this.queues[lane].sort((a,b) => b.x-a.x);
+    }
+    // The macro snapshot has no per-lane positions or alternation phase. Start a
+    // queued scene with one usable receiving gap at each merge, rather than a
+    // perfectly packed grid that must first propagate a release wave for minutes.
+    if (waiting && d.flow > 0) for (const stage of [...this.stages].reverse()) {
+      const closing = this.queues[stage.closing][0]; if (!closing) continue;
+      let rear = Infinity;
+      for (const vehicle of this.queues[stage.continuing]) {
+        const inGap = vehicle.x-vehicle.length/2 < closing.x+closing.length/2+GAP;
+        const limit = Math.min(rear,inGap ? closing.x-closing.length/2-GAP : Infinity);
+        vehicle.x = Math.min(vehicle.x,limit-vehicle.length/2);
+        rear = vehicle.x-vehicle.length/2-GAP;
+      }
+      this.turn[stage.index] = stage.continuing; this.burst[stage.index] = 3;
+    }
+    for (let lane=0;lane<this.approach;lane++) {
       let front = null;
       for (const vehicle of this.queues[lane]) {
         if (front) {
@@ -80,6 +101,8 @@ export class MergeView {
           const gap = Math.max(0,front.x-(front.length+vehicle.length)/2-GAP-vehicle.x);
           vehicle.v = Math.min(vehicle.v,Math.max(0,-BRAKE*HEADWAY+Math.sqrt((BRAKE*HEADWAY)**2+front.v**2+2*BRAKE*gap)));
         }
+        // Stock already downstream of a merge has passed it before the scene starts.
+        vehicle.passed = this.stages.filter(stage => stage.continuing === lane && vehicle.x-vehicle.length/2 >= stage.gate).at(-1)?.index ?? -1;
         front = vehicle;
       }
     }
@@ -93,12 +116,18 @@ export class MergeView {
   nextStage(vehicle, lane) {
     return this.stages.find(stage => stage.index > vehicle.passed && (stage.closing === lane || stage.continuing === lane));
   }
-  start() {
+  activity() {
+    return {active:this.moving.filter(car=>car.x>car.gate&&car.x<car.end).length,completed:this.completedMerges,
+      running:this.running&&!this.reducedMotion,reducedMotion:this.reducedMotion,flow:this.data?.flow ?? 0};
+  }
+  start(forceMotion = false) {
+    if (forceMotion && this.reducedMotion) { this.stop(); this.reducedMotion = false; }
     if (this.running) return;
     this.running = true; this.last = null;
     const tick = now => {
       if (!this.running) return;
-      const dt = this.last == null ? 0 : Math.min(.05, (now-this.last)/1000); this.last = now;
+      // Keep elapsed time at low frame rates; integrate it in safe .05 s steps.
+      const dt = this.last == null ? 0 : Math.min(1, Math.max(0,(now-this.last)/1000)); this.last = now;
       if (!this.reducedMotion) {
         let remaining = dt*this.playbackRate;
         while (remaining > 1e-8) { const step = Math.min(.05, remaining); this.step(step); remaining -= step; }
@@ -152,10 +181,10 @@ export class MergeView {
         ctx.restore();
       }
     }
-    const vehicle = (v, lane) => {
+    const vehicle = (v, lane, merging = false) => {
       if (v.x < -v.length || v.x > this.length+v.length) return;
       const px = x(v.x), py = y(lane, v.x/this.length), length = Math.max(2,v.length/this.length*roadWidth), height = Math.min(v.truck ? 15 : 11,row*.5);
-      ctx.fillStyle = v.truck ? '#8fd8ff' : '#65dac4'; ctx.fillRect(px-length/2, py-height/2, length, height);
+      ctx.fillStyle = merging ? '#fbbf24' : v.truck ? '#8fd8ff' : '#65dac4'; ctx.fillRect(px-length/2, py-height/2, length, height);
       ctx.fillStyle = '#192a3b'; if(length>=6)ctx.fillRect(px+length/2-4,py-height/2+2,2,height-4);
       if(v.truck&&length>=10)ctx.fillRect(px+length/2-7,py-height/2,1,height);
     };
@@ -163,8 +192,9 @@ export class MergeView {
     for (let lane = 0; lane < this.approach; lane++) for (const v of this.queues?.[lane] || []) vehicle(v, lane);
     for (const v of this.moving || []) {
       const t = Math.max(0, Math.min(1, (v.x-v.gate)/(v.end-v.gate)));
-      const smooth = t*t*(3-2*t); vehicle(v, v.from+(v.target-v.from)*smooth);
+      const smooth = t*t*(3-2*t); vehicle(v, v.from+(v.target-v.from)*smooth,t>0&&t<1);
     }
     ctx.restore();
+    this.onActivity?.(this.activity());
   }
 }

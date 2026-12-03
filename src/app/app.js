@@ -24,7 +24,14 @@ let sections = new Map();
 const selectedDays = new Set([0, 1, 2, 3, 4]);
 let laneCell = null;
 let mergeStrategy = 'zipper', heavyShareOverride = null, latestSnapshot = null;
-const mergeView = new MergeView($('merge-canvas'));
+const mergeView = new MergeView($('merge-canvas'),({active,completed,running,reducedMotion,flow}) => {
+  const toggle = $('toggle-animation'); toggle.textContent = running ? 'Pause' : 'Start';
+  toggle.setAttribute('aria-label',running ? 'Animation pausieren' : 'Animation starten');
+  const text = reducedMotion ? 'Reduzierte Bewegung: Animation pausiert. Mit „Start“ abspielen.'
+    : !running ? 'Animation pausiert.' : flow <= 0 ? 'Animation: kein Abfluss am gewählten Zeitpunkt; kein Einfädeln freigegeben.'
+    : `Animation: ${active} ${active === 1 ? 'Einfädelvorgang' : 'Einfädelvorgänge'} aktiv · ${completed} Spurwechsel abgeschlossen. Einfädelnde Fahrzeuge sind gelb.`;
+  if ($('merge-activity').textContent !== text) $('merge-activity').textContent = text;
+});
 const clock = seconds => String(Math.floor(seconds/3600)).padStart(2, '0')+':'+String(Math.floor(seconds/60)%60).padStart(2, '0');
 // Every navigation/reload starts at browser-local time; subsequent manual changes stay put.
 const openedAt = new Date();
@@ -400,6 +407,10 @@ $('calculate-band').addEventListener('click', () => {
 $('visualize').addEventListener('click', () => { $('merge-dialog').showModal(); updateSectionView(); mergeView.start(); });
 $('close-merge').addEventListener('click', () => $('merge-dialog').close());
 $('merge-dialog').addEventListener('close', () => mergeView.stop());
+$('toggle-animation').addEventListener('click', () => {
+  if (mergeView.running && !mergeView.reducedMotion) mergeView.stop(); else mergeView.start(true);
+  mergeView.draw();
+});
 $('animation-speed').addEventListener('input', () => {
   const rate = +$('animation-speed').value; mergeView.setPlaybackRate(rate);
   $('animation-speed-label').textContent = animationFormat.format(rate)+'×';

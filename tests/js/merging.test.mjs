@@ -38,6 +38,67 @@ test('flowing initial stock is distributed, high arrival rates work and rate upd
   assert.equal(laneLabel(3,{regular:3,maximum:4}),'Seitenstreifen');
 });
 
+test('dense three-to-one queues keep merging at every stage without collisions or emergency jumps',()=>{
+  for(const side of ['left','right'])for(const strategy of ['late','zipper','early']){
+    const view=Object.create(MergeView.prototype);
+    view.data={...trafficLayout({regular:3,open:1,side}),strategy,heavyShare:.36,length:500,
+      vehicles:131,waiting:124,inflow:1784,flow:1784,freeSpeed:130/3.6,speed:1.75,mergeDelay:1};view.reset();
+    const crossed=view.stages.map(()=>new Set()),first=[];
+    for(let tick=0;tick<6000;tick++){
+      const old=new Map(view.queues.flat().concat(view.moving).map(car=>[car.id,car.v]));view.step(.05);
+      for(const car of view.queues.flat().concat(view.moving))if(old.has(car.id))assert.ok((old.get(car.id)-car.v)/.05<=4.001);
+      for(const car of view.moving)if(car.x>car.gate+.1){
+        if(!crossed[car.passed].size)first[car.passed]=view.clock;crossed[car.passed].add(car.id);
+      }
+      for(let lane=0;lane<view.approach;lane++){
+        const cars=view.queues[lane].concat(view.moving.filter(car=>car.from===lane||car.target===lane)).sort((a,b)=>a.x-b.x);
+        for(let i=1;i<cars.length;i++)assert.ok(cars[i].x-cars[i-1].x>=(cars[i].length+cars[i-1].length)/2-.001);
+      }
+    }
+    assert.ok(first.length===2&&first.every(time=>time<60),`${side}/${strategy}: every drop must start serving`);
+    assert.ok(crossed.every(cars=>cars.size>=3),`${side}/${strategy}: merging must continue beyond the initial gap`);
+    assert.ok(view.activity().completed>=4);
+  }
+});
+
+test('zero discharge does not fabricate merging events in a stopped queue',()=>{
+  const view=Object.create(MergeView.prototype);
+  view.data={...trafficLayout({regular:3,open:1}),strategy:'late',heavyShare:.36,length:500,
+    vehicles:60,waiting:60,inflow:1000,flow:0,freeSpeed:130/3.6,speed:0,mergeDelay:1};view.reset();
+  for(let tick=0;tick<1200;tick++)view.step(.05);
+  assert.equal(view.moving.length,0);assert.equal(view.activity().completed,0);
+});
+
+test('slow rendering preserves elapsed animation time and reduced motion requires explicit Start',()=>{
+  const originalRequest=globalThis.requestAnimationFrame,originalCancel=globalThis.cancelAnimationFrame,callbacks=[];
+  globalThis.requestAnimationFrame=callback=>{callbacks.push(callback);return callbacks.length;};globalThis.cancelAnimationFrame=()=>{};
+  try{
+    const view=Object.create(MergeView.prototype);view.draw=()=>{};view.running=false;view.reducedMotion=true;view.playbackRate=4;
+    view.data={...trafficLayout({regular:3,open:2}),strategy:'zipper',heavyShare:.25,length:500,
+      vehicles:10,waiting:0,inflow:1200,flow:1200,freeSpeed:36.1,speed:36.1};view.reset();
+    view.start();callbacks.shift()(0);assert.equal(view.clock,0);assert.equal(callbacks.length,0);
+    view.start(true);callbacks.shift()(0);callbacks.shift()(250);
+    assert.ok(Math.abs(view.clock-1)<1e-8,'4x speed must advance one second for a 250 ms rendering frame');
+    assert.equal(view.reducedMotion,false);view.stop();
+  }finally{
+    if(originalRequest===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=originalRequest;
+    if(originalCancel===undefined)delete globalThis.cancelAnimationFrame;else globalThis.cancelAnimationFrame=originalCancel;
+  }
+});
+
+test('a scene opened during calculation initializes from the finished scenario instead of hiding added stock offscreen',()=>{
+  const view=Object.create(MergeView.prototype);view.canvas={style:{}};view.draw=()=>{};
+  const data={...trafficLayout({regular:3,open:1}),id:1,time:3600,strategy:'late',heavyShare:.36,length:500,
+    vehicles:7,waiting:0,inflow:1784,flow:1784,freeSpeed:130/3.6,speed:1.75,pending:true};
+  view.setData(data);view.clock=10;
+  view.setData({...data,pending:false,vehicles:131,waiting:124});
+  assert.equal(view.clock,0);assert.equal(view.queues.flat().length,131);
+  assert.ok(view.queues[1][0].x>view.stages[0].end);
+  view.clock=12;const original=view.queues[0][0];
+  view.setData({...data,pending:false,time:3660,vehicles:132,waiting:124});
+  assert.equal(view.clock,12);assert.equal(view.queues[0][0],original);
+});
+
 test('lane display speeds differ in free traffic, respect limits and slow down for congestion',()=>{
   const data={...trafficLayout({regular:4,open:4}),strategy:'zipper',heavyShare:0,length:1000,vehicles:4,
     waiting:0,inflow:0,flow:0,freeSpeed:130/3.6,speed:130/3.6};
