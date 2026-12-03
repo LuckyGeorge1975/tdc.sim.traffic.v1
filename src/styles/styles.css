@@ -1,4 +1,5 @@
 :root{color-scheme:dark;--bg:#101b28;--panel:#192a3b;--border:#304658;--text:#e5edf5;--muted:#a7bacb;--accent:#65dac4;--free:#48c9a0;--busy:#f5ba55;--jam:#f16b66;--blue:#8fd8ff;--warning:#fbbf24}
+.merge-notice{margin:12px 0;padding:12px 14px;border:1px solid var(--blue);border-left-width:4px;border-radius:6px;background:var(--panel);color:var(--text);font-size:12px;line-height:1.55}.merge-notice strong{color:var(--blue)}
 #map.road-hover:not(.dragging){cursor:pointer}
 .animation-controls{display:grid;grid-template-columns:auto minmax(100px,1fr) 48px;align-items:center;gap:14px;padding:14px 0;font-size:12px}.animation-controls input{width:100%;accent-color:var(--accent)}.animation-controls output{text-align:right;font-variant-numeric:tabular-nums}@media(max-width:500px){.animation-controls{grid-template-columns:1fr 48px;gap:7px}.animation-controls label{grid-column:1/-1}}
 .lane-mix{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:7px;margin:10px 0 14px}.lane-mix>div{background:var(--panel);border:1px solid var(--border);border-radius:5px;padding:8px;font-size:12px}
