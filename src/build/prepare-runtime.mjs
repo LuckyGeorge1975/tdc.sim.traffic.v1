@@ -4,6 +4,7 @@ import {gzipSync, gunzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {assignBastProfiles, validateBastData} from '../data/bast.js';
 import {buildFlowGraph, bindBoundaryDemand, NetworkSimulation} from '../simulation/traffic-flow.js';
+import {aggregateFlowGraph} from '../simulation/graph-aggregation.js';
 import {sectionGeometry} from '../map/map-interaction.js';
 import {packCheckpoints, PREPARED_VERSION} from '../data/prepared-data.js';
 import {PREPARATION_CONFIG} from './preparation-config.js';
@@ -13,12 +14,12 @@ import {serialize, compatiblePreparation, prunePrepared, thinCheckpointChunk} fr
 const root = new URL('../../', import.meta.url), output = new URL('data/prepared/', root);
 // Background geography and scenario-only rules do not invalidate unrestricted days.
 const inputs = ['data/network.json','data/bast.json','src/build/preparation-config.js','src/data/prepared-data.js',
-  'src/simulation/network.js','src/data/bast.js','src/simulation/traffic-flow.js'];
+  'src/simulation/network.js','src/data/bast.js','src/simulation/traffic-flow.js','src/simulation/graph-aggregation.js'];
 const contents = await Promise.all(inputs.map(path => readFile(new URL(path, root))));
 const hash = createHash('sha256'); inputs.forEach((path,i) => hash.update(path).update(contents[i]));
 const id = hash.digest('hex').slice(0,20);
 const engineHash = createHash('sha256');
-for (const path of ['src/build/preparation-config.js','src/data/prepared-data.js','src/simulation/traffic-flow.js'])
+for (const path of ['src/build/preparation-config.js','src/data/prepared-data.js','src/simulation/traffic-flow.js','src/simulation/graph-aggregation.js'])
   engineHash.update(path).update(contents[inputs.indexOf(path)]);
 const engineId = engineHash.digest('hex');
 const scenarioHash = createHash('sha256').update(id);
@@ -47,7 +48,9 @@ if (await complete(networkName)) data = JSON.parse(gunzipSync(await readFile(new
 else {
   const network = JSON.parse(contents[0]), bast = validateBastData(JSON.parse(contents[1]));
   const assigned = assignBastProfiles(network.segments,bast.stations);
-  const graph = buildFlowGraph(assigned.segments,{cellLength:PREPARATION_CONFIG.cellLength}), days = ['weekday','saturday','sunday'];
+  const graph = aggregateFlowGraph(buildFlowGraph(assigned.segments,{cellLength:PREPARATION_CONFIG.cellLength}),PREPARATION_CONFIG.aggregateLength);
+  console.log(`Netz zusammengefasst: ${graph.aggregation.originalCells} → ${graph.cells.length} Abschnitte (bis ${PREPARATION_CONFIG.aggregateLength} m, Knoten und Querschnittswechsel erhalten).`);
+  const days = ['weekday','saturday','sunday'];
   const demands = {}, scenarios = {};
   for (const day of days) {
     const key = 'bast:'+day; console.log(`Bereite ${key} vor …`);
