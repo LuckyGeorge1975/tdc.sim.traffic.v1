@@ -16,13 +16,13 @@
 <script>if(location.protocol==='file:')document.getElementById('local-file-help').hidden=false;</script>
 <noscript><p>Bitte JavaScript aktivieren, um Karte und Simulation zu verwenden.</p></noscript>
 <header class="app-header">
-  <div class="brand"><small>TRAFFIC LAB / V0.8.1</small><h1>Rhein-Main</h1></div>
+  <div class="brand"><small>TRAFFIC LAB / V0.8.2</small><h1>Rhein-Main</h1></div>
   <p id="subtitle" class="visually-hidden">Autobahnverkehr · lade Verkehrsdaten …</p>
   <span class="tag" id="data-tag">Lade BASt-Daten …</span>
 </header>
 <main>
   <section class="timeline" aria-label="Tageszeit der Simulation">
-    <label for="time">Tageszeit <output id="clock">08:00</output></label>
+    <label for="time">Tageszeit <output id="clock">—</output></label>
     <input id="time" type="range" min="0" max="1439" value="480">
     <div class="ticks"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:59</span></div>
     <div class="timeline-status"><p id="compute-status" role="status">Bereite die Netzsimulation vor …</p><progress id="sim-progress" max="100" value="0" aria-label="Fortschritt der Netzsimulation" hidden></progress></div>

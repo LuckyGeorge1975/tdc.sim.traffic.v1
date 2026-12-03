@@ -23,6 +23,10 @@ let laneCell = null;
 let mergeStrategy = 'zipper', heavyShareOverride = null, latestSnapshot = null;
 const mergeView = new MergeView($('merge-canvas'));
 const clock = seconds => String(Math.floor(seconds/3600)).padStart(2, '0')+':'+String(Math.floor(seconds/60)%60).padStart(2, '0');
+// Every navigation/reload starts at browser-local time; subsequent manual changes stay put.
+const openedAt = new Date();
+$('time').value = String(openedAt.getHours()*60+openedAt.getMinutes());
+$('clock').textContent = clock(+$('time').value*60);
 
 const mapView = new TrafficMap(canvas, {
   onScale: ({pixels, label, zoom, minZoom, maxZoom}) => {

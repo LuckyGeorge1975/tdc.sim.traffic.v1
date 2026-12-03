@@ -1,4 +1,4 @@
-# Traffic Lab Rhein-Main v0.8.1
+# Traffic Lab Rhein-Main v0.8.2
 
 Node 22+ runs the preparation, local server and tests. Python 3.11+ is needed only for data imports. No third-party packages are required. Live site: https://luckygeorge1975.github.io/tdc.sim.traffic.v1/
 
@@ -79,6 +79,8 @@ The GitHub Actions workflow `.github/workflows/pages.yml` tests, prepares and de
 To import during deployment, open Actions → Prepare and deploy Traffic Lab → Run workflow and enable **BASt und OSM vor dem Deploy neu importieren** (`refresh_data`). The Linux runner runs the same Python importers, then tests and prepares all results. After success it commits the three normalized source files back to main, retains a source-data artifact for 30 days and publishes the refreshed site. Failed imports stop deployment and preserve the currently published site. The refresh is manual, with no scheduled external requests, and intentionally downloads current responses. Local importer runs without `--refresh` reuse raw download caches. There is no need to reimport for normal code/layout deployments. External BASt/Overpass availability and their response times still apply; the workflow has a 90-minute limit.
 
 ## Map and layout
+
+On every page load and reload, the time slider and clock initialize from the browser's current local hour and minute. Manual time selections stay in place during the session; reloading returns to current time. This does not turn the historical traffic profiles into live measurements or advance the slider automatically.
 
 The time slider sits above the map, which uses the full browser width. Traffic source, day type, closures and the background-layer switch are in the collapsible right panel. It opens by default on desktop and starts closed on narrow screens; the desktop preference is stored locally. Simulation results, the detector table, diagnostics and model assumptions appear below the map. A link below the map jumps to results.
 
