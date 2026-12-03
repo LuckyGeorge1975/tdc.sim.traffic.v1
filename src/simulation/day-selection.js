@@ -33,7 +33,8 @@ export function meanSnapshots(entries) {
   const first = entries[0].snapshot;
   if (entries.some(({snapshot}) => snapshot.time !== first.time || snapshot.contents.length !== first.contents.length)) throw Error('Tagesverläufe passen nicht zusammen.');
   const result = {time: first.time};
-  for (const key of ['density', 'load', 'queue', 'flow', 'contents', 'heavy']) {
+  for (const key of ['density', 'load', 'queue', 'flow', 'contents', 'heavy', 'inflow']) {
+    if (!first[key]) continue;
     result[key] = Float64Array.from(first[key], (_, i) => entries.reduce((sum, {snapshot, weight}) => sum+snapshot[key][i]*weight, 0));
   }
   result.supported = Uint8Array.from(first.supported, (_, i) => Number(entries.some(({snapshot}) => snapshot.supported[i])));

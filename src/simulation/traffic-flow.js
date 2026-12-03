@@ -1,22 +1,12 @@
 // Conservative network cell-transmission model (triangular fundamental diagram).
 // Units: metres, seconds, passenger-car equivalents (PCE); heavy vehicles use 2 PCE.
+import {restrictionPlan, mergeDischarge} from './restriction.js';
+export {mergeDischarge} from './restriction.js';
 const EPS = 1e-10;
 const normalizedRoad = road => road.replace(/\s/g, '');
 
 // Reduced service-time scenario, not an empirically calibrated capacity multiplier.
 // A merging vehicle can cross several staggered drops; trucks occupy two PCE.
-export function mergeDischarge({nominal, approach, open, occupancy, critical, heavyShare, side = 'left', delay = 1}) {
-  if (!open || open >= approach || !delay || occupancy <= critical) return nominal;
-  const pressure = Math.min(1, (occupancy/critical-1)/.5);
-  let events = 0;
-  for (let lane = 0; lane < approach; lane++) {
-    const changes = side === 'left' ? Math.max(0, approach-open-lane) : Math.max(0, lane-open+1);
-    const trucks = Math.max(0, Math.min(1, heavyShare*approach-(approach-1-lane)));
-    events += changes*(1+trucks)/approach;
-  }
-  // Parallel open lanes supply open seconds of service per elapsed second.
-  return open*(1+heavyShare)/(open*(1+heavyShare)/nominal+pressure*delay*events);
-}
 
 function speedOf(segment) {
   const text = String(segment.maxspeed ?? '');
@@ -319,6 +309,11 @@ export class NetworkSimulation {
       || (restriction.strategy !== undefined && !['early', 'late', 'zipper'].includes(restriction.strategy))
       || (restriction.side !== undefined && !['left', 'right'].includes(restriction.side))
       || (restriction.mergeDelay !== undefined && (!Number.isFinite(restriction.mergeDelay) || restriction.mergeDelay < 0 || restriction.mergeDelay > 3))
+      || (restriction.capacityDrop !== undefined && (!Number.isFinite(restriction.capacityDrop) || restriction.capacityDrop < 0 || restriction.capacityDrop > .3))
+      || ['lengthMeters', 'earlyZoneMeters'].some(key => restriction[key] !== undefined && (!Number.isFinite(restriction[key]) || restriction[key] < 0 || restriction[key] > 50000))
+      || (restriction.lengthMeters === 0)
+      || (restriction.speedKmh !== undefined && restriction.speedKmh !== 0 && (!Number.isFinite(restriction.speedKmh) || restriction.speedKmh < 10 || restriction.speedKmh > 130))
+      || (restriction.capacityPerLane !== undefined && restriction.capacityPerLane !== 0 && (!Number.isFinite(restriction.capacityPerLane) || restriction.capacityPerLane < 500 || restriction.capacityPerLane > 2500))
       || (restriction.approach !== undefined && (!Number.isInteger(restriction.approach)
         || restriction.approach < graph.cells[restriction.cell].lanes
         || restriction.approach > (graph.cells[restriction.cell].maxLanes ?? graph.cells[restriction.cell].lanes)
@@ -327,11 +322,25 @@ export class NetworkSimulation {
       || restriction.start < 0 || restriction.end <= restriction.start)) throw Error('Ungültige Engstelle.');
     this.graph = graph; this.demand = demand; this.restriction = restriction;
     const count = graph.cells.length;
+    this.plan = restrictionPlan(graph, restriction);
+    this.affected = new Uint8Array(count); this.configurations = new Map();
+    this.restrictedCapacities = Float64Array.from(graph.cells, c => c.capacity);
+    this.restrictedSpeeds = Float64Array.from(graph.cells, c => c.speed);
+    for (const config of this.plan.cells) {
+      const road = graph.cells[config.id], speed = config.early ? road.speed : Math.min(road.speed, restriction.speedKmh ? restriction.speedKmh/3.6 : road.speed);
+      const perLane = restriction.speedKmh || restriction.capacityPerLane
+        ? Math.min((restriction.capacityPerLane || 2000)/3600, road.storage/road.length/road.lanes*speed*road.waveSpeed/(speed+road.waveSpeed))
+        : road.capacity/road.lanes;
+      this.affected[config.id] = 1; this.configurations.set(config.id, config);
+      this.restrictedCapacities[config.id] = perLane*config.open;
+      this.restrictedSpeeds[config.id] = speed;
+    }
     this.n = new Float64Array(count); this.heavy = new Float64Array(count);
     this.sending = new Float64Array(count); this.receiving = new Float64Array(count);
     this.delta = new Float64Array(count); this.heavyDelta = new Float64Array(count);
     this.queue = new Float64Array(demand.sources.length); this.heavyQueue = new Float64Array(demand.sources.length);
     this.minuteOut = new Float64Array(count); this.lastOut = new Float64Array(count);
+    this.minuteIn = new Float64Array(count); this.lastIn = new Float64Array(count);
     this.vOverLength = Float64Array.from(graph.cells, c => c.speed/c.length);
     this.wOverLength = Float64Array.from(graph.cells, c => c.waveSpeed/c.length);
     this.storage = Float64Array.from(graph.cells, c => c.storage);
@@ -357,6 +366,7 @@ export class NetworkSimulation {
     }));
     this.minuteSeconds = 0; this.time = 0; this.generated = 0; this.exited = 0; this.initialVehicles = 0;
     this.generatedPCE = 0; this.exitedPCE = 0; this.initialPCE = 0;
+    this.systemVehicleSeconds = 0;
     if (initial) initial.forEach((value, i) => {
       if (!Number.isFinite(value) || value < 0 || value > graph.cells[i].storage) throw Error('Ungültiger Anfangsbestand.');
       this.n[i] = value; this.initialPCE += value; this.initialVehicles += value;
@@ -366,41 +376,55 @@ export class NetworkSimulation {
       this.delta[from] -= pce; this.delta[to] += pce;
       this.heavyDelta[from] -= heavy; this.heavyDelta[to] += heavy;
       this.minuteOut[from] += pce-heavy;
+      this.minuteIn[to] += pce-heavy;
     };
   }
 
   capacity(cell, time = this.time) {
     const nominal = this.nominalCapacity(cell, time), restriction = this.restriction;
-    if (!restriction || restriction.strategy !== 'late' || restriction.cell !== cell || time < restriction.start || time >= restriction.end) return nominal;
+    if (!this.isRestricted(cell, time)) return nominal;
+    const pressure = this.restrictionPressure(time), reduced = nominal*(1-(restriction.capacityDrop ?? 0)*pressure);
+    if (restriction.strategy !== 'late' || restriction.cell !== cell) return reduced;
     const road = this.graph.cells[cell], vehicles = this.n[cell]-this.heavy[cell];
-    return mergeDischarge({nominal, approach: this.approachLanes(cell, time), open: this.openLanes(cell, time),
+    return mergeDischarge({nominal: reduced, approach: this.approachLanes(cell, time), open: this.openLanes(cell, time),
       occupancy: this.n[cell], critical: nominal/road.speed*road.length,
       heavyShare: vehicles > EPS ? this.heavy[cell]/vehicles : 0,
-      side: restriction.side ?? 'left', delay: restriction.mergeDelay ?? 1});
+      side: restriction.side ?? 'left', delay: restriction.mergeDelay ?? 1, pressure});
+  }
+
+  isRestricted(cell, time = this.time) { return this.affected[cell] && time >= this.restriction.start && time < this.restriction.end; }
+
+  restrictionPressure(time = this.time) {
+    if (!this.restriction || time < this.restriction.start || time >= this.restriction.end) return 0;
+    let pressure = 0;
+    for (const id of this.plan.pressureCells) {
+      const road = this.graph.cells[id], nominal = this.nominalCapacity(id, time);
+      const critical = nominal/(this.isRestricted(id,time) ? this.restrictedSpeeds[id] : road.speed)*road.length;
+      if (critical > EPS) pressure = Math.max(pressure, Math.min(1, Math.max(0, (this.n[id]/critical-1)/.5)));
+    }
+    return pressure;
   }
 
   nominalCapacity(cell, time = this.time) {
     const road = this.graph.cells[cell], restriction = this.restriction;
-    return restriction && restriction.cell === cell && time >= restriction.start && time < restriction.end
-      ? road.capacity*this.openLanes(cell, time)/road.lanes : road.capacity;
+    return this.isRestricted(cell, time) ? this.restrictedCapacities[cell] : road.capacity;
   }
 
   openLanes(cell, time = this.time) {
     const road = this.graph.cells[cell], restriction = this.restriction;
-    return restriction && restriction.cell === cell && time >= restriction.start && time < restriction.end
-      ? restriction.open ?? Math.max(0, road.lanes-restriction.closed) : road.lanes;
+    return this.isRestricted(cell, time) ? this.configurations.get(cell).open : road.lanes;
   }
 
   approachLanes(cell, time = this.time) {
     const road = this.graph.cells[cell], restriction = this.restriction;
-    return restriction && restriction.cell === cell && time >= restriction.start && time < restriction.end
-      ? restriction.approach ?? Math.max(road.lanes, this.openLanes(cell, time)) : road.lanes;
+    return this.isRestricted(cell, time) ? this.configurations.get(cell).approach : road.lanes;
   }
 
   availableStorage(cell, time = this.time) {
     const road = this.graph.cells[cell], open = this.openLanes(cell, time);
     const approach = this.approachLanes(cell, time);
-    const early = this.restriction?.cell === cell && this.restriction.strategy === 'early';
+    const config = this.isRestricted(cell,time) ? this.configurations.get(cell) : null;
+    const early = config && (config.early || !config.entry || this.restriction.strategy === 'early');
     const factor = (early && open > 0 && open < approach ? open : approach)/road.lanes;
     return road.storage*factor;
   }
@@ -412,12 +436,16 @@ export class NetworkSimulation {
     if (restriction) for (const event of [restriction.start, restriction.end]) if (event > this.time+EPS) dt = Math.min(dt, event-this.time);
     if (!(dt > EPS)) throw Error('Ungültiger Simulationszeitschritt.');
     this.delta.fill(0); this.heavyDelta.fill(0);
+    const systemBefore = this.initialVehicles+this.generated-this.exited;
     const closedCell = restriction && this.time >= restriction.start && this.time < restriction.end ? restriction.cell : -1;
-    const closedCap = closedCell >= 0 ? this.capacity(closedCell) : 0;
+    const pressure = closedCell >= 0 ? this.restrictionPressure() : 0;
+    const dropFactor = 1-(restriction?.capacityDrop ?? 0)*pressure;
     for (let i = 0; i < graph.cells.length; i++) {
-      const limit = (i === closedCell ? closedCap : this.capacities[i])*dt;
-      this.sending[i] = Math.min(this.n[i]*this.vOverLength[i]*dt, limit);
-      const storage = i === closedCell ? this.availableStorage(i) : this.storage[i];
+      const changed = closedCell >= 0 && this.affected[i];
+      const cap = changed ? (i === closedCell ? this.capacity(i) : this.restrictedCapacities[i]*dropFactor) : this.capacities[i];
+      const limit = cap*dt;
+      this.sending[i] = Math.min(this.n[i]*(changed ? this.restrictedSpeeds[i]/graph.cells[i].length : this.vOverLength[i])*dt, limit);
+      const storage = changed ? this.availableStorage(i) : this.storage[i];
       // With late/zipper merging, the approach remains full-width up to the partial narrowing.
       // A full closure still blocks entry; early merging narrows the approach itself.
       const open = i === closedCell ? this.openLanes(i) : 0;
@@ -458,6 +486,7 @@ export class NetworkSimulation {
       const enterHeavy = this.queue[i] > EPS ? enter*this.heavyQueue[i]/this.queue[i] : 0;
       this.queue[i] -= enter; this.heavyQueue[i] -= enterHeavy;
       this.delta[source.cell] += enter; this.heavyDelta[source.cell] += enterHeavy;
+      this.minuteIn[source.cell] += enter-enterHeavy;
     }
     for (let i = 0; i < graph.cells.length; i++) {
       this.n[i] += this.delta[i]; this.heavy[i] += this.heavyDelta[i];
@@ -465,10 +494,12 @@ export class NetworkSimulation {
       if (Math.abs(this.n[i]) < EPS) this.n[i] = 0;
       if (Math.abs(this.heavy[i]) < EPS) this.heavy[i] = 0;
     }
+    this.systemVehicleSeconds += (systemBefore+this.initialVehicles+this.generated-this.exited)/2*dt;
     this.time += dt; this.minuteSeconds += dt;
     if (60-this.minuteSeconds < EPS) {
       this.time = Math.round(this.time/60)*60;
       this.lastOut.set(this.minuteOut);
+      this.lastIn.set(this.minuteIn); this.minuteIn.fill(0);
       this.minuteOut.fill(0); this.minuteSeconds = 0;
     }
     return dt;
@@ -520,9 +551,9 @@ export class NetworkSimulation {
   }
 
   checkpoint() {
-    const arrays = ['n', 'heavy', 'queue', 'heavyQueue', 'minuteOut', 'lastOut'];
+    const arrays = ['n', 'heavy', 'queue', 'heavyQueue', 'minuteOut', 'lastOut', 'minuteIn', 'lastIn'];
     const checkpoint = Object.fromEntries(arrays.map(key => [key, this[key].slice()]));
-    for (const key of ['time', 'minuteSeconds', 'generated', 'exited', 'initialVehicles', 'generatedPCE', 'exitedPCE', 'initialPCE']) checkpoint[key] = this[key];
+    for (const key of ['time', 'minuteSeconds', 'generated', 'exited', 'initialVehicles', 'generatedPCE', 'exitedPCE', 'initialPCE', 'systemVehicleSeconds']) checkpoint[key] = this[key];
     return checkpoint;
   }
 
@@ -535,24 +566,26 @@ export class NetworkSimulation {
   snapshot() {
     const density = new Float64Array(this.n.length), load = new Float64Array(this.n.length);
     const queue = new Float64Array(this.n.length), flow = new Float64Array(this.n.length);
+    const inflow = new Float64Array(this.n.length);
     let vehicles = 0, waiting = 0, jamLength = 0, outside = 0;
     for (let i = 0; i < this.n.length; i++) {
       const road = this.graph.cells[i], ratio = this.n[i] > EPS ? (this.n[i]-this.heavy[i])/this.n[i] : 1;
       density[i] = this.n[i]/this.availableStorage(i);
       // Keep the density threshold common to all strategies; do not inflate the
       // reported queue merely by lowering the late-merge discharge rate.
-      const critical = this.nominalCapacity(i)/road.speed*road.length;
+      const critical = this.nominalCapacity(i)/(this.isRestricted(i) ? this.restrictedSpeeds[i] : road.speed)*road.length;
       load[i] = critical > EPS ? this.n[i]/critical : this.n[i] > EPS ? Infinity : 0;
       queue[i] = Math.max(0, this.n[i]-critical)*ratio;
       flow[i] = this.minuteSeconds > EPS ? this.minuteOut[i]/this.minuteSeconds*3600 : this.lastOut[i]*60;
+      inflow[i] = this.minuteSeconds > EPS ? this.minuteIn[i]/this.minuteSeconds*3600 : this.lastIn[i]*60;
       vehicles += this.n[i]-this.heavy[i]; waiting += queue[i];
       if (queue[i] > .1) jamLength += road.length;
     }
     this.queue.forEach((value, i) => outside += Math.max(0, value-this.heavyQueue[i]));
     const pceOnRoad = this.n.reduce((a, b) => a+b, 0), pceOutside = this.queue.reduce((a, b) => a+b, 0);
-    return {time: this.time, density, load, queue, flow, supported: this.demand.supported,
+    return {time: this.time, density, load, queue, flow, inflow, supported: this.demand.supported,
       contents: this.n.slice(), heavy: this.heavy.slice(),
-      totals: {vehicles, waiting, outside, jamLength, generated: this.generated, exited: this.exited,
+      totals: {vehicles, waiting, outside, jamLength, systemVehicleHours: this.systemVehicleSeconds/3600, generated: this.generated, exited: this.exited,
         balanceError: this.initialVehicles+this.generated-this.exited-vehicles-outside,
         pceBalanceError: this.initialPCE+this.generatedPCE-this.exitedPCE-pceOnRoad-pceOutside},
       sourceCoverage: {total: this.demand.sources.length, assigned: this.demand.measuredSources,

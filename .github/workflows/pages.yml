@@ -42,7 +42,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data/prepared
-          key: traffic-prepared-v1-${{ hashFiles('data/network.json', 'data/bast.json', 'data/geography.json', 'src/build/prepare-data.mjs', 'src/data/prepared-data.js', 'src/simulation/network.js', 'src/data/bast.js', 'src/simulation/traffic-flow.js', 'src/simulation/model.js', 'src/map/map-interaction.js') }}
+          key: traffic-prepared-v2-${{ hashFiles('data/network.json', 'data/bast.json', 'src/build/preparation-config.js', 'src/data/prepared-data.js', 'src/simulation/network.js', 'src/data/bast.js', 'src/simulation/traffic-flow.js', 'src/simulation/model.js') }}-${{ hashFiles('src/build/prepare-runtime.mjs') }}
+          restore-keys: traffic-prepared-v2-${{ hashFiles('data/network.json', 'data/bast.json', 'src/build/preparation-config.js', 'src/data/prepared-data.js', 'src/simulation/network.js', 'src/data/bast.js', 'src/simulation/traffic-flow.js', 'src/simulation/model.js') }}-
       - name: Prepare minute results and build static site
         run: npm run build
       - name: Version successfully refreshed source data

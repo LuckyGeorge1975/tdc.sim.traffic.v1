@@ -3,7 +3,8 @@ import {cellAtFraction} from '../map/map-interaction.js';
 import {fetchGzip, PREPARED_VERSION} from '../data/prepared-data.js';
 import {dayWeights, dayLabel, meanObservation, laneChoices} from '../simulation/day-selection.js';
 import {MERGE_STRATEGIES, laneComposition} from '../simulation/merging.js';
-import {trafficLayout} from '../simulation/traffic-layout.js';
+import {trafficLayout, laneLabel} from '../simulation/traffic-layout.js';
+import {restrictionPlan} from '../simulation/restriction.js';
 import {MergeView} from '../visualization/merge-view.js';
 
 const $ = id => document.getElementById(id);
@@ -92,7 +93,8 @@ function draw() {
     }),
   }));
   const selected = sections.get(closureCells.get($('bottleneck').value));
-  mapView.setTraffic(localStates, markers, selected?.lines ?? []);
+  const lines=activeRestriction ? restrictionPlan(graph,activeRestriction).cells.flatMap(config=>sections.get(config.id)?.lines || []) : selected?.lines ?? [];
+  mapView.setTraffic(localStates,markers,lines);
 }
 
 function appendRow(values, detail = '') {
@@ -238,7 +240,16 @@ function readRestriction() {
   const start = toSeconds($('closure-start').value), end = toSeconds($('closure-end').value);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw Error('Das Sperrende muss nach dem Sperrbeginn liegen.');
   const {open, approach, regular, side} = selectedLayout(graph.cells[cell]);
-  return open === regular && approach === regular ? null : {cell, open, approach, side, start, end, strategy: mergeStrategy, mergeDelay: +$('merge-delay').value};
+  const lengthMeters = +$('work-length').value, earlyZoneMeters = +$('early-length').value, speedKmh = +$('work-speed').value;
+  const capacityDrop = +$('capacity-drop').value/100, capacityPerLane = +$('lane-capacity').value;
+  if (!(lengthMeters > 0 && lengthMeters <= 50000) || !(earlyZoneMeters >= 0 && earlyZoneMeters <= 10000)
+    || !(capacityDrop >= 0 && capacityDrop <= .3) || !(capacityPerLane === 0 || capacityPerLane >= 500 && capacityPerLane <= 2500)) throw Error('Ungültige Strecken- oder Kapazitätsparameter.');
+  const restriction = {cell,open,approach,side,start,end,strategy:mergeStrategy,mergeDelay:+$('merge-delay').value,lengthMeters,earlyZoneMeters,speedKmh,capacityDrop,capacityPerLane};
+  const plan = restrictionPlan(graph,restriction);
+  $('restriction-extent').textContent = `Erfasste Baustelle: ${format(plan.workLength)} m · Früh-Zone davor: ${format(plan.earlyLength)} m. `
+    + 'Auf Rechenabschnitte gerundet; folgt nur der eindeutigen Autobahnfortsetzung.'
+    + (plan.workTruncated || plan.earlyTruncated ? ' An einer uneindeutigen Fortsetzung begrenzt.' : '');
+  return open === regular && approach === regular && !capacityDrop && !capacityPerLane && (!speedKmh || speedKmh >= graph.cells[cell].speed*3.6) ? null : restriction;
 }
 
 function currentHeavyShare(cell) {
@@ -257,6 +268,7 @@ function updateScenarioControls() {
   $('shoulder-enabled').disabled = !optional || shoulderEnd;
   $('closure-side').disabled = !enabled || shoulderEnd;
   $('road-shift').disabled = !enabled;
+  for (const id of ['work-length','early-length','work-speed','capacity-drop','lane-capacity','calculate-band']) $(id).disabled = !enabled;
   if (shoulderEnd) {
     $('shoulder-enabled').checked = true; $('closure-side').value = 'right';
     $('open-lanes').dataset.value = String(cell.lanes);
@@ -288,20 +300,23 @@ function updateSectionView() {
   const dialog = $('merge-dialog'); if (!dialog.open) return;
   const cell = graph?.cells[closureCells.get($('bottleneck').value)];
   if (!cell) { dialog.close(); return; }
+  const state = snapshot ?? latestSnapshot;
+  if (!state) return;
   const time = snapshot?.time ?? +$('time').value*60;
   const seconds = id => { const [h, m] = $(id).value.split(':').map(Number); return h*3600+m*60; };
   const inPeriod = time >= seconds('closure-start') && time < seconds('closure-end');
   const layout = inPeriod ? selectedLayout(cell) : trafficLayout({regular: cell.lanes, maximum: cell.maxLanes ?? cell.lanes});
   const {open, approach, maximum} = layout;
-  const vehicles = snapshot ? Math.max(0, snapshot.contents[cell.id]-snapshot.heavy[cell.id]) : null;
-  const flow = snapshot?.flow[cell.id] ?? null;
-  const speed = vehicles > 1e-8 ? Math.min(cell.speed, cell.length*flow/vehicles/3600) : null;
+  const vehicles = Math.max(0,state.contents[cell.id]-state.heavy[cell.id]);
+  const flow = state.flow[cell.id] ?? null, inflow = state.inflow?.[cell.id] ?? flow;
+  const speed = vehicles > 1e-8 ? Math.min(cell.speed,inPeriod && +$('work-speed').value ? +$('work-speed').value/3.6 : cell.speed,cell.length*flow/vehicles/3600) : null;
   $('merge-section-name').textContent = $('bottleneck').selectedOptions[0]?.textContent || cell.road;
   $('merge-status').textContent = snapshot
-    ? `${clock(time)} · ${dayLabel(selectedDays)} · ${MERGE_STRATEGIES[mergeStrategy].label} · ${open} offene Fahrstreifen`
+    ? `${clock(time)} · ${dayLabel(selectedDays)} · ${MERGE_STRATEGIES[mergeStrategy].label} · ${open} ${open === 1 ? 'offener Fahrstreifen' : 'offene Fahrstreifen'}`
     : $('compute-status').textContent;
   $('section-vehicles').textContent = format(vehicles); $('section-flow').textContent = format(flow);
-  $('section-queue').textContent = format(snapshot?.queue[cell.id]);
+  $('section-inflow').textContent = format(inflow);
+  $('section-queue').textContent = format(state.queue[cell.id]);
   $('section-speed').textContent = speed == null ? '—' : decimal.format(speed*3.6)+' km/h';
   $('merge-layout-description').textContent = !inPeriod ? 'Außerhalb des Szenariozeitraums · reguläre Verkehrsführung.'
     : `${layout.kind === 'shoulder-end' ? 'Ende der Zusatzstreifenfreigabe' : 'Baustelle'} · ${approach} → ${open} Fahrstreifen`
@@ -311,13 +326,14 @@ function updateSectionView() {
   const mix = laneComposition(approach, currentHeavyShare(cell));
   $('lane-mix').replaceChildren(...Array.from({length: maximum}, (_, index) => {
     const item = document.createElement('div'); item.setAttribute('role', 'listitem');
-    item.textContent = mix[index] ? `Spur ${maximum-index}: ${Math.round(mix[index].cars*100)} % PKW · ${Math.round(mix[index].trucks*100)} % LKW`
-      : `Spur ${maximum-index}: optional, nicht freigegeben`;
+    item.textContent = mix[index] ? `${laneLabel(index,layout)}: ${Math.round(mix[index].cars*100)} % PKW · ${Math.round(mix[index].trucks*100)} % LKW`
+      : `${laneLabel(index,layout)}: optional, nicht freigegeben`;
     return item;
   }));
   mergeView.setData({id: cell.id, time, regular: cell.lanes, maximum: cell.maxLanes ?? cell.lanes,
-    ...layout, strategy: mergeStrategy, heavyShare: currentHeavyShare(cell), length: cell.length,
-    mergeDelay: +$('merge-delay').value, freeSpeed: cell.speed, speed, vehicles, flow});
+    ...layout,strategy:mergeStrategy,heavyShare:currentHeavyShare(cell),compositionKey:heavyShareOverride == null ? 'profile' : 'manual:'+heavyShareOverride,length:cell.length,
+    mergeDelay:+$('merge-delay').value, freeSpeed:Math.min(cell.speed,inPeriod && +$('work-speed').value ? +$('work-speed').value/3.6 : cell.speed),
+    speed,vehicles,waiting:state.queue[cell.id],flow,inflow,pending:!snapshot});
 }
 
 let debounce = null;
@@ -327,6 +343,8 @@ function requestSimulation() {
   const id = ++requestId;
   worker.postMessage({type: 'cancel'});
   snapshot = null;
+  $('vehicle-hours').textContent = '';
+  $('band-results').hidden = true;
   try { activeRestriction = readRestriction(); }
   catch (error) {
     $('compute-status').textContent = error.message; $('sim-progress').hidden = true; render(); return;
@@ -340,7 +358,7 @@ function requestSimulation() {
     seconds: +$('time').value*60, source: $('source').value, days: dayWeights(selectedDays), restriction: activeRestriction, heavyShare}), 100);
 }
 
-for (const id of ['time', 'source', 'open-lanes', 'closure-start', 'closure-end', 'merge-delay']) $(id).addEventListener('input', requestSimulation);
+for (const id of ['time','source','open-lanes','closure-start','closure-end','merge-delay','work-length','early-length','work-speed','capacity-drop','lane-capacity']) $(id).addEventListener('input',requestSimulation);
 $('bottleneck').addEventListener('input', () => { focusSelectedSection(); requestSimulation(); });
 $('open-lanes').addEventListener('click', event => {
   const button = event.target.closest('button[data-open]');
@@ -377,6 +395,14 @@ $('merge-strategies').addEventListener('click', event => {
 });
 $('heavy-share').addEventListener('input', () => { heavyShareOverride = +$('heavy-share').value/100; requestSimulation(); });
 $('reset-heavy').addEventListener('click', () => { heavyShareOverride = null; requestSimulation(); });
+$('calculate-band').addEventListener('click', () => {
+  if (!ready) return;
+  try { activeRestriction = readRestriction(); if (!activeRestriction) throw Error('Zuerst eine wirksame Engstelle wählen.'); }
+  catch(error) { $('compute-status').textContent = error.message; return; }
+  clearTimeout(debounce); worker.postMessage({type:'cancel'});
+  const id = ++requestId; $('sim-progress').hidden = false; $('band-results').hidden = true;
+  worker.postMessage({type:'band',id,seconds:+$('time').value*60,source:$('source').value,days:dayWeights(selectedDays),restriction:activeRestriction,heavyShare:heavyShareOverride});
+});
 $('visualize').addEventListener('click', () => { $('merge-dialog').showModal(); updateSectionView(); mergeView.start(); });
 $('close-merge').addEventListener('click', () => $('merge-dialog').close());
 $('merge-dialog').addEventListener('close', () => mergeView.stop());
@@ -440,6 +466,8 @@ try {
     if (data.type === 'ready') { ready = true; requestSimulation(); return; }
     if (data.id !== requestId) return;
     if (data.type === 'progress') {
+      if (data.phase === 'band') { $('compute-status').textContent = `Parameterbandbreiten: ${data.completed || 0}/${data.total} Kombinationen · Eingaben brechen die Berechnung ab`;
+        $('sim-progress').value = (data.completed || 0)/data.total*100; return; }
       if ($('merge-dialog').open) $('merge-status').textContent = 'Netzszenario wird berechnet …';
       if (data.phase === 'preparing') {
         $('compute-status').textContent = 'Lade Tagesverlauf …'; return;
@@ -450,8 +478,14 @@ try {
       snapshot = data.snapshot; latestSnapshot = snapshot; $('sim-progress').hidden = true;
       $('compute-status').textContent = data.mode === 'precomputed'
         ? `Vorberechneter Tagesverlauf · ${clock(snapshot.time)} · Start um 00:00 mit leerem Netz`
+        : data.mode === 'cached' ? `Gespeichertes Netzszenario bis ${clock(snapshot.time)} geladen · Start um 00:00 mit leerem Netz`
         : `Netzszenario bis ${clock(snapshot.time)} berechnet · Start um 00:00 mit leerem Netz`;
       render();
+      $('vehicle-hours').textContent = `Fahrzeugstunden im System seit 00:00: ${decimal.format(snapshot.totals.systemVehicleHours)} · einschließlich normaler Fahrzeit und Warten vor Einfahrten; keine reinen Verzögerungsstunden.`;
+    } else if (data.type === 'bandResult') {
+      const range = (values,key,scale=1) => decimal.format(Math.min(...values.map(v=>v[key]))*scale)+' – '+decimal.format(Math.max(...values.map(v=>v[key]))*scale);
+      $('band-rows').replaceChildren(...data.rows.map(({strategy,values}) => appendRow([MERGE_STRATEGIES[strategy].label,range(values,'waiting'),range(values,'jamKm')+' km',range(values,'outflow'),range(values,'vehicleHours')])));
+      $('band-results').hidden = false; $('sim-progress').hidden = true; $('compute-status').textContent = 'Parameterbandbreiten berechnet · Szenariospannen, keine Messunsicherheit.';
     } else if (data.type === 'error') {
       $('sim-progress').hidden = true; $('compute-status').textContent = 'Netzberechnung fehlgeschlagen: '+data.message;
     }
@@ -460,7 +494,7 @@ try {
     $('compute-status').textContent = 'Der Simulationsprozess ist fehlgeschlagen: '+event.message;
     $('sim-progress').hidden = true;
   };
-  worker.postMessage({type: 'init', graph, demands: data.demands, baseline: {scenarios: manifest.scenarios,
+  worker.postMessage({type: 'init', graph, demands: data.demands,cacheNamespace:manifest.scenarioId,baseline: {scenarios:manifest.scenarios,heavyScenarios:manifest.heavyScenarios,scenarioId:manifest.scenarioId,
     baseUrl: new URL('../../data/prepared/'+manifest.id+'/', import.meta.url).href}});
   render();
 } catch (error) {

@@ -1,7 +1,7 @@
 export const MERGE_STRATEGIES = {
-  late: {label: 'Spätes Einfädeln', start: .72, end: .86},
-  zipper: {label: 'Reißverschluss', start: .72, end: .86},
-  early: {label: 'Frühes Einfädeln', start: .22, end: .43},
+  late: {label: 'Spätes Einfädeln'},
+  zipper: {label: 'Reißverschluss'},
+  early: {label: 'Frühes Einfädeln'},
 };
 
 // Shares assume the same vehicle count per approach lane, ordered left to right.

@@ -1,4 +1,6 @@
 // Lane identities run left to right. A roadway shift never changes that identity.
+export const laneLabel = (index, {regular, maximum = regular}) => index >= regular
+  ? `Seitenstreifen${maximum-regular > 1 ? ' '+(index-regular+1) : ''}` : `Spur ${regular-index}`;
 export function trafficLayout({regular, maximum = regular, open = regular, kind = 'workzone', side = 'left', shift = 'none', shoulderEnabled = false}) {
   if (!Number.isInteger(regular) || regular < 1 || !Number.isInteger(maximum) || maximum < regular
     || !Number.isInteger(open) || open < 0 || open > maximum

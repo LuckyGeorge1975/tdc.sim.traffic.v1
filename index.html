@@ -16,7 +16,7 @@
 <script>if(location.protocol==='file:')document.getElementById('local-file-help').hidden=false;</script>
 <noscript><p>Bitte JavaScript aktivieren, um Karte und Simulation zu verwenden.</p></noscript>
 <header class="app-header">
-  <div class="brand"><small>TRAFFIC LAB / V0.8.2</small><h1>Rhein-Main</h1></div>
+  <div class="brand"><small>TRAFFIC LAB / V0.9.0</small><h1>Rhein-Main</h1></div>
   <p id="subtitle" class="visually-hidden">Autobahnverkehr · lade Verkehrsdaten …</p>
   <span class="tag" id="data-tag">Lade BASt-Daten …</span>
 </header>
@@ -64,11 +64,20 @@
           <button type="button" data-strategy="early" aria-pressed="false" disabled>Früh einfädeln</button>
         </div><small id="strategy-description">Geschwindigkeiten vorher abstimmen und abwechselnd einfädeln.</small></div>
         <div id="merge-delay-field" class="field" hidden><label for="merge-delay">Brems-/Anfahrverlust · Spät <output id="merge-delay-label" for="merge-delay">1 s</output></label><input id="merge-delay" type="range" min="0" max="3" step="0.1" value="1" disabled><small>Annahme: zusätzliche Sekunden je Einzug unter Last. 0 s ermöglicht den Vergleich ohne diesen Effekt.</small></div>
+        <details class="scenario-details"><summary>Strecke und Modellannahmen</summary>
+          <div class="field"><label for="work-length">Baustellenlänge (m)</label><input id="work-length" type="number" min="100" max="50000" step="100" value="1000" disabled></div>
+          <div class="field"><label for="early-length">Früh-Einfädelzone vor der Baustelle (m)</label><input id="early-length" type="number" min="0" max="10000" step="100" value="1000" disabled></div>
+          <div class="field"><label for="work-speed">Tempolimit in der Baustelle</label><select id="work-speed" disabled><option value="0">Wie bisher</option><option value="60">60 km/h</option><option value="80">80 km/h</option><option value="100">100 km/h</option><option value="120">120 km/h</option></select></div>
+          <div class="field"><label for="lane-capacity">Kapazität je Spur (PCE/h)</label><input id="lane-capacity" type="number" min="0" max="2500" step="100" value="0" disabled><small>0 = automatisch aus dem Modell; kein HBS-Messwert.</small></div>
+          <div class="field"><label for="capacity-drop">Kapazitätsabfall bei Stau (%)</label><input id="capacity-drop" type="number" min="0" max="30" step="1" value="0" disabled><small>Gilt für alle Strategien. Einstellbare Annahme, nicht kalibriert.</small></div>
+          <p id="restriction-extent" class="merge-caption"></p>
+        </details>
         <div class="field"><div class="composition-label"><label for="heavy-share">LKW / PKW</label><button id="reset-heavy" type="button" hidden>Profilwerte</button></div>
           <input id="heavy-share" type="range" min="0" max="100" step="1" value="25" disabled>
           <output id="heavy-share-label" for="heavy-share">25 % LKW · 75 % PKW</output>
         </div>
         <button id="visualize" type="button" disabled>Visualisierung</button>
+        <button id="calculate-band" type="button" disabled>Parameterbandbreiten berechnen</button>
         <div class="time-pair">
           <div class="field"><label for="closure-start">Gültig ab</label><input id="closure-start" type="time" value="07:00" disabled></div>
           <div class="field"><label for="closure-end">Gültig bis</label><input id="closure-end" type="time" value="09:00" disabled></div>
@@ -83,6 +92,8 @@
   <div class="map-caption"><span>Autobahn anklicken: Engstelle wählen · Mausrad: Zoom bis 12× · Ziehen: Verschieben · <a href="#results-title">Zu den Simulationsergebnissen ↓</a></span><span>Geodaten: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors · ODbL</a></span></div>
   <section class="results" aria-labelledby="results-title">
     <h2 id="results-title">Simulationsergebnisse</h2>
+    <p id="vehicle-hours" class="merge-caption"></p>
+    <section id="band-results" class="panel" hidden><h2>Parameterbandbreiten</h2><p>Unabhängige Kombinationen: Kapazitätsabfall 0 / 8 / 15 %, bei „spät“ zusätzlich Bremsverlust 0 / 1 / 2 s. Szenariospannen, keine statistischen Konfidenzintervalle.</p><div class="scroll"><table><thead><tr><th>Strategie</th><th>Wartende Fahrzeuge</th><th>Rückstaustrecke</th><th>Abschnittsabfluss/h</th><th>Fahrzeugstunden im System</th></tr></thead><tbody id="band-rows"></tbody></table></div></section>
     <div class="metrics">
       <article>Fahrzeuge im Netz<strong id="flow">—</strong><small>Modellierter Bestand ohne Mehrfachzählung</small></article>
       <article>Wartende Fahrzeuge<strong id="queue">—</strong><small id="coverage-label">Im Netz und vor den Netzeinfahrten</small></article>
@@ -107,8 +118,8 @@
     <p>Offene Fahrstreifen: 0 bedeutet Vollsperrung. Zusatzstreifen werden nur bei entsprechender OSM-Angabe angeboten. Die Freigabe in der Zufahrt ist unabhängig von der verbleibenden Fahrstreifenzahl wählbar und gilt im eingestellten Zeitraum. Ein Standstreifen allein gilt nicht als zusätzlicher Fahrstreifen; eine automatische Freigabe nach Verkehrsdichte wird nicht modelliert.</p>
     <p>Baustellen ziehen im Standardszenario Fahrstreifen von links ein; der rechte LKW-Korridor bleibt durchgehend. Rechtsseitige Einzüge sind wählbar. Eine Verschwenkung versetzt die gesamte Fahrbahn, ohne einen Fahrstreifenwechsel zu erzwingen. Das Ende der Zusatzstreifenfreigabe zieht den optionalen rechten Streifen ein. Diese Verkehrsführungen sind Szenarioannahmen, keine importierten Baustellendaten. Die Verschwenkung ändert nur die Fahrwege. Die Einzugsseite bestimmt zusätzlich, welche Fahrzeuge beim späten Einfädeln von Bremsverlusten betroffen sind.</p>
     <p>Der LKW-Regler überschreibt bei manueller Änderung den Schwerverkehrsanteil an den Netzeinfahrten für das gesamte Szenario. Die Fahrzeugmengen der Datengrundlage bleiben erhalten. „Profilwerte“ stellt die ursprünglichen Anteile wieder her. LKW werden bei gleich verteilter Fahrzeugzahl zuerst der rechten Spur zugeordnet, dann weiter links; die einzelnen Spuranteile sind nicht manuell einstellbar.</p>
-    <p>Frühes Einfädeln nutzt im gewählten Abschnitt nur die verbleibenden Spuren als Stauraum; spätes Einfädeln und Reißverschluss nutzen die Zufahrtsspuren bis zur Verengung. „Spät“ meint hier Bremsen am Spurende und Anfahren in eine Lücke, „Reißverschluss“ vorherige Geschwindigkeitsabstimmung und abwechselndes Einfädeln. Die nominale Kapazität ist gleich. Beim späten Einfädeln kommen unter Last einstellbare Brems-/Anfahrverluste hinzu: Annahme 1 s pro PKW-Einzug, doppelt für LKW, über aufeinanderfolgende Einzüge summiert. Die Wirkung setzt oberhalb der nominalen kritischen Belegung ein und wächst bis zur 1,5-fachen Belegung. Diese Annahmen sind nicht aus BASt kalibriert. Bei geringem Verkehr oder 0 s Verlust bleiben die Netzwerte gleich. Überlastung erzeugt auch beim Reißverschluss Rückstau.</p>
-    <p>Rechenabschnitte sind höchstens etwa 500 m lang; die schmalste Stelle bestimmt ihre Kapazität und ihren Stauraum. Eine gewählte Sperrung gilt für den gesamten zugeordneten Rechenabschnitt. Die Staustrecke summiert Abschnitte oberhalb kritischer Dichte; der Stauanteil zählt den Fahrzeugüberschuss über dieser Dichte. Netzabfluss ist das Mittel der letzten Simulationsminute. Jede Berechnung startet um 00:00 mit leerem Netz; ein Tageswechsel wird nicht fortgeschrieben. Quellenzuordnung und Fahrtrichtung sind automatisch, nicht durchgehend manuell verifiziert.</p>
+    <p>Frühes Einfädeln nutzt eine eigene Zone vor der Baustelle mit den verbleibenden Spuren. Baustelle und Früh-Zone folgen nur der eindeutigen Fortsetzung derselben Autobahn; Rampen bleiben außerhalb der Einschränkung. Längen werden auf ganze Rechenabschnitte gerundet und angezeigt. Tempolimit und optionale PCE-Kapazität sind Szenarioannahmen. Ein gemeinsamer Kapazitätsabfall bei Stau gilt für alle Strategien (Vorgabe 0 %); er berücksichtigt auch Stau vor der Früh-Zone. Bei „spät“ kommen einstellbare Brems-/Anfahrverluste hinzu: Vorgabe 1 s je PKW-Einzug, doppelt für LKW. Bei gestaffelten Einzügen begrenzt die schwächste Stufe den Durchfluss; die Verluste werden nicht auf einen gemeinsamen Endabfluss addiert. Die Parameter sind nicht aus BASt kalibriert. Überlastung erzeugt auch beim Reißverschluss Rückstau.</p>
+    <p>Rechenabschnitte sind höchstens etwa 500 m lang; die schmalste Stelle bestimmt ihre Kapazität und ihren Stauraum. Die Staustrecke summiert gestaute Richtungsabschnitte und ist keine Entfernung vom Stauende zur Engstelle. Fahrzeugstunden im System enthalten normale Fahrzeit und Warten vor Einfahrten und sind keine reinen Verzögerungsstunden. Zu- und Abfluss zeigen die letzte Simulationsminute. Jede Berechnung startet um 00:00 mit leerem Netz. Basiszustände und berechnete Szenarien werden exakt wiederverwendet; nach Ende einer Sperrung wird der verbleibende Rückstau weitergerechnet. Quellenzuordnung und Fahrtrichtung sind automatisch, nicht durchgehend manuell verifiziert.</p>
 
     </details></footer>
   </section>
@@ -122,7 +133,7 @@
   <div class="animation-controls"><label for="animation-speed">Animationsgeschwindigkeit</label><input id="animation-speed" type="range" min="0.25" max="4" step="0.25" value="1"><output id="animation-speed-label" for="animation-speed">1×</output></div>
   <div class="merge-legend"><span><i class="dot free"></i>PKW</span><span><i class="dot truck"></i>LKW</span><span><i class="dot jam"></i>gesperrt</span></div>
   <div id="lane-mix" class="lane-mix" role="list" aria-label="Fahrzeugmix je Zufahrtsspur"></div>
-  <div class="section-metrics"><article>Fahrzeuge im Abschnitt<strong id="section-vehicles">—</strong></article><article>Wartende Fahrzeuge<strong id="section-queue">—</strong></article><article>Abfluss/h · letzte Minute<strong id="section-flow">—</strong></article><article>Geschwindigkeit (geschätzt)<strong id="section-speed">—</strong></article></div>
+  <div class="section-metrics"><article>Fahrzeuge im Abschnitt<strong id="section-vehicles">—</strong></article><article>Wartende Fahrzeuge<strong id="section-queue">—</strong></article><article>Zufluss/h · letzte Minute<strong id="section-inflow">—</strong></article><article>Abfluss/h · letzte Minute<strong id="section-flow">—</strong></article><article>Geschwindigkeit (geschätzt)<strong id="section-speed">—</strong></article></div>
   <p class="merge-caption">Kennzahlen aus dem Netzmodell für den gewählten Zeitpunkt. Mehrere Fahrstreifen enden nacheinander an versetzten Einzugsstellen. Reißverschluss stimmt die Geschwindigkeiten vorab ab; spätes Einfädeln zeigt unter Last Bremsen und erneutes Anfahren. Fahrwege, Abstände und Bremsverluste sind Szenarioannahmen. Auch Reißverschluss kann bei Überlastung stauen.</p>
 </dialog>
 <script type="module" src="src/app/app.js"></script>

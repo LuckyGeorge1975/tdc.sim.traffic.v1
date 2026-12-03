@@ -1,13 +1,14 @@
-export const PREPARED_VERSION = 1;
-const arrays = ['n', 'heavy', 'queue', 'heavyQueue', 'minuteOut', 'lastOut'];
-const scalars = ['time', 'minuteSeconds', 'generated', 'exited', 'initialVehicles', 'generatedPCE', 'exitedPCE', 'initialPCE'];
+export const PREPARED_VERSION = 2;
+const arrays = ['n', 'heavy', 'queue', 'heavyQueue', 'minuteOut', 'lastOut', 'minuteIn', 'lastIn'];
+const scalars = ['time', 'minuteSeconds', 'generated', 'exited', 'initialVehicles', 'generatedPCE', 'exitedPCE', 'initialPCE', 'systemVehicleSeconds'];
 const magic = 0x544c4350;
 
-export function packCheckpoints(frames, cells, sources, startMinute) {
-  const stride = cells*4+sources*2+scalars.length;
-  const buffer = new ArrayBuffer(24+frames.length*stride*8), header = new DataView(buffer);
-  [magic, PREPARED_VERSION, cells, sources, startMinute, frames.length].forEach((n, i) => header.setUint32(i*4, n, true));
-  const values = new Float64Array(buffer, 24);
+export function packCheckpoints(frames, cells, sources, startMinute, intervalMinutes = 1) {
+  if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1) throw Error('Ungültiger Checkpoint-Abstand.');
+  const stride = cells*6+sources*2+scalars.length;
+  const buffer = new ArrayBuffer(32+frames.length*stride*8), header = new DataView(buffer);
+  [magic, PREPARED_VERSION, cells, sources, startMinute, frames.length, intervalMinutes, 0].forEach((n, i) => header.setUint32(i*4, n, true));
+  const values = new Float64Array(buffer, 32);
   let offset = 0;
   for (const frame of frames) {
     for (const key of arrays) { values.set(frame[key], offset); offset += frame[key].length; }
@@ -17,14 +18,14 @@ export function packCheckpoints(frames, cells, sources, startMinute) {
 }
 
 export function unpackCheckpoint(buffer, minute, cells, sources) {
-  if (buffer.byteLength < 24) throw Error('Unvollständige vorberechnete Daten.');
+  if (buffer.byteLength < 32) throw Error('Unvollständige vorberechnete Daten.');
   const header = new DataView(buffer), read = i => header.getUint32(i*4, true);
-  const start = read(4), count = read(5), stride = cells*4+sources*2+scalars.length;
+  const start = read(4), count = read(5), interval = read(6), stride = cells*6+sources*2+scalars.length;
   if (read(0) !== magic || read(1) !== PREPARED_VERSION || read(2) !== cells || read(3) !== sources
-    || !Number.isInteger(minute) || minute < start || minute >= start+count
-    || buffer.byteLength !== 24+count*stride*8) throw Error('Vorberechnete Daten passen nicht zum Netz oder zur Tageszeit.');
-  let offset = (minute-start)*stride;
-  const values = new Float64Array(buffer, 24), result = {};
+    || !interval || !Number.isInteger(minute) || minute < start || minute >= start+count*interval
+    || (minute-start)%interval || buffer.byteLength !== 32+count*stride*8) throw Error('Vorberechnete Daten passen nicht zum Netz oder zur Tageszeit.');
+  let offset = (minute-start)/interval*stride;
+  const values = new Float64Array(buffer, 32), result = {};
   for (const key of arrays) {
     const size = key === 'queue' || key === 'heavyQueue' ? sources : cells;
     result[key] = values.subarray(offset, offset+size); offset += size;

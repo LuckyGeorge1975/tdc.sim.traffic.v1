@@ -18,9 +18,14 @@ async function workerFor(t, init = {}) {
   const worker = new Worker(`
     const {parentPort} = require('node:worker_threads');
     globalThis.self = globalThis;
-    globalThis.postMessage = value => parentPort.postMessage(value);
+    let auditSteps = 0;
+    globalThis.postMessage = value => parentPort.postMessage({...value,auditSteps});
     parentPort.on('message', data => globalThis.onmessage({data}));
-    import(${JSON.stringify(moduleUrl)}).then(() => parentPort.postMessage({type:'loaded'}));
+    import(${JSON.stringify(new URL('../../src/simulation/traffic-flow.js',import.meta.url).href)}).then(({NetworkSimulation})=>{
+      const step=NetworkSimulation.prototype.step;
+      NetworkSimulation.prototype.step=function(...args){auditSteps++;return step.apply(this,args);};
+      return import(${JSON.stringify(moduleUrl)});
+    }).then(() => parentPort.postMessage({type:'loaded'}));
   `, {eval: true});
   t.after(() => worker.terminate());
   const messages = [];
@@ -111,11 +116,15 @@ test('worker loads prepared minutes and resumes custom closures from the unchang
   const sim = new NetworkSimulation(graph, demand), frames = [];
   for (let m = 0; m < 60; m++) { sim.advanceTo(m*60); frames.push(sim.checkpoint()); }
   const chunk = gzipSync(new Uint8Array(packCheckpoints(frames, graph.cells.length, graph.sources.length, 0)));
-  const server = http.createServer((req, res) => { res.writeHead(200); res.end(chunk); });
+  const changedDemand = {...demand,sources:demand.sources.map(s=>({...s,hours:s.hours.map(h=>({...h,heavyShare:.25}))}))};
+  const presetSim=new NetworkSimulation(graph,changedDemand),presetFrames=[];
+  for(const time of [0,900,1800,2700]){presetSim.advanceTo(time);presetFrames.push(presetSim.checkpoint());}
+  const coarse=gzipSync(new Uint8Array(packCheckpoints(presetFrames,graph.cells.length,graph.sources.length,0,15)));
+  const server = http.createServer((req, res) => { res.writeHead(200); res.end(req.url.includes('heavy') ? coarse : chunk); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const {compute, messages} = await workerFor(t, {demands: {'bast:weekday': demand}, baseline: {
-    baseUrl: `http://127.0.0.1:${server.address().port}/`, scenarios: {'bast:weekday': 'baseline'}}});
+    baseUrl:`http://127.0.0.1:${server.address().port}/`,scenarios:{'bast:weekday':'baseline'},heavyScenarios:{'bast:weekday:0.25':{scenario:'heavy',intervalMinutes:15}}}});
   const expected = new NetworkSimulation(graph, demand); expected.restore(frames[30]);
   assert.deepEqual(await compute(1, 1800), expected.snapshot());
   assert.equal(messages.find(m => m.id === 1 && m.type === 'result').mode, 'precomputed');
@@ -125,9 +134,29 @@ test('worker loads prepared minutes and resumes custom closures from the unchang
   assert.ok(Math.abs(actual.totals.vehicles-full.snapshot().totals.vehicles) < 1e-8);
   assert.deepEqual(await compute(3, 300), (() => { const s = new NetworkSimulation(graph, demand); s.restore(frames[5]); return s.snapshot(); })());
   const custom = await compute(4, 1200, {restriction, heavyShare: .25});
-  const changedDemand = {...demand, sources: demand.sources.map(s => ({...s, hours: s.hours.map(h => ({...h, heavyShare: .25}))}))};
   const changedFull = new NetworkSimulation(graph, changedDemand, {restriction}); changedFull.advanceTo(1200);
   assert.ok(Math.abs(custom.totals.vehicles-changedFull.snapshot().totals.vehicles) < 1e-8);
   assert.ok(Math.abs(custom.heavy.reduce((a, b) => a+b, 0)/custom.totals.vehicles-.25) < 1e-8);
   assert.equal(messages.find(m => m.id === 4 && m.type === 'result').mode, 'computed');
+  await compute(5,1800,{restriction});
+  const before=messages.find(m=>m.id===5&&m.type==='result').auditSteps;
+  const back=await compute(6,1740,{restriction});
+  const after=messages.find(m=>m.id===6&&m.type==='result').auditSteps;
+  assert.ok(after-before<200,'backward seek must use the 15-minute scenario checkpoint');
+  const expectedBack=new NetworkSimulation(graph,demand,{restriction});expectedBack.advanceTo(1740);
+  assert.deepEqual(back,expectedBack.snapshot());
+  const stepCount=messages.find(m=>m.id===6&&m.type==='result').auditSteps;
+  const presetResult=await compute(7,1260,{heavyShare:.25});
+  assert.ok(messages.find(m=>m.id===7&&m.type==='result').auditSteps-stepCount<=73,'uniform truck baseline should restore the 15-minute preset');
+  const presetReference=new NetworkSimulation(graph,changedDemand);presetReference.advanceTo(1260);
+  assert.deepEqual(presetResult,presetReference.snapshot());
+});
+
+test('parameter bands evaluate independent combinations and source-day averages',async t=>{
+  const {worker,wait}=await workerFor(t);
+  worker.postMessage({type:'band',id:1,seconds:900,source:'bast',day:'weekday',restriction:{cell:4,open:0,start:300,end:600,strategy:'zipper'}});
+  const result=await wait(m=>m.id===1&&['bandResult','error'].includes(m.type));
+  assert.equal(result.type,'bandResult',result.message);
+  assert.deepEqual(result.rows.map(row=>row.values.length),[3,3,9]);
+  assert.ok(result.rows.every(row=>row.values.every(value=>Number.isFinite(value.vehicleHours)&&value.waiting>=0)));
 });

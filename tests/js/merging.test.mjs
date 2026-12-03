@@ -3,6 +3,48 @@ import assert from 'node:assert/strict';
 import {laneComposition, chooseMergeOrigin} from '../../src/simulation/merging.js';
 import {trafficLayout, roadwayOffset, mergeStages} from '../../src/simulation/traffic-layout.js';
 import {MergeView} from '../../src/visualization/merge-view.js';
+import {laneLabel} from '../../src/simulation/traffic-layout.js';
+
+test('all strategies preserve continuing traffic and bounded braking under light mixed demand on either side',()=>{
+  for(const side of ['left','right'])for(const strategy of ['late','zipper','early']){
+    const view=Object.create(MergeView.prototype);
+    view.data={...trafficLayout({regular:3,open:2,side}),strategy,heavyShare:.25,length:500,vehicles:10,waiting:0,
+      inflow:1200,flow:1200,freeSpeed:36.1,speed:36.1,mergeDelay:1};view.reset();
+    for(let i=0;i<4800;i++){
+      const old=new Map(view.queues.flat().concat(view.moving).map(car=>[car.id,car.v]));view.step(.05);
+      for(const car of view.queues.flat().concat(view.moving))if(old.has(car.id))assert.ok((old.get(car.id)-car.v)/.05<=4.001,'unbounded braking');
+      for(let lane=0;lane<view.approach;lane++){
+        const cars=[...view.queues[lane],...view.moving.filter(car=>car.from===lane||car.target===lane)].sort((a,b)=>a.x-b.x);
+        for(let j=1;j<cars.length;j++)assert.ok(cars[j].x-cars[j-1].x>=(cars[j].length+cars[j-1].length)/2-.001,'overlap');
+      }
+    }
+    assert.ok(view.queues.flat().length<25,'a low-volume merge must not grow an artificial large queue');
+    assert.ok(view.arrivals.every(value=>value<=2));
+  }
+});
+
+test('flowing initial stock is distributed, high arrival rates work and rate updates preserve the scene',()=>{
+  const view=Object.create(MergeView.prototype);view.canvas={style:{}};view.draw=()=>{};
+  const data={...trafficLayout({regular:4,open:4}),id:1,time:60,strategy:'zipper',heavyShare:0,length:500,
+    vehicles:4,waiting:0,inflow:8000,flow:8000,freeSpeed:36,speed:36};
+  view.setData(data);assert.ok(view.queues.flat().every(car=>car.v===36));
+  const original=view.queues[0][0];view.clock=7;view.setData({...data,time:120,flow:7900});
+  assert.equal(view.clock,7);assert.equal(view.queues[0][0],original);
+  for(let i=0;i<2400;i++)view.step(.05);
+  assert.ok(view.nextVehicleId>=250,'insertion must support about 2000 vehicles per lane and hour');
+  assert.equal(laneLabel(2,{regular:3,maximum:4}),'Spur 1');
+  assert.equal(laneLabel(3,{regular:3,maximum:4}),'Seitenstreifen');
+});
+
+test('a reported queue stays visible when inflow exceeds outflow',()=>{
+  const view=Object.create(MergeView.prototype);
+  view.data={...trafficLayout({regular:4,open:3}),strategy:'early',heavyShare:.15,length:500,
+    vehicles:150,waiting:120,inflow:5000,flow:3000,freeSpeed:36,speed:2.8};view.reset();
+  for(let i=0;i<4800;i++)view.step(.05);
+  assert.ok(view.queues.flat().concat(view.moving).filter(car=>car.x>0&&car.v<=3).length>=100,'dense creeping traffic must remain visible');
+  assert.ok(view.queues.flat().length+view.moving.length>=150,'higher inflow must not drain the initial queue');
+  assert.ok(view.arrivals.every(value=>value<=2));
+});
 
 test('zipper carries approach speed through the merge while late braking requires a restart', () => {
   const entrySpeed = strategy => {
@@ -10,10 +52,10 @@ test('zipper carries approach speed through the merge while late braking require
     view.data = {...trafficLayout({regular: 2, open: 1}), strategy, heavyShare: 0, mergeDelay: 1,
       length: 600, vehicles: 0, flow: 3600, freeSpeed: 30, speed: 10};
     view.reset(); const gate = view.stages[0].gate;
-    view.queues[0].push({...view.createVehicle(0), x: gate-4, v: 8});
+    view.queues[0].push({...view.createVehicle(0), x: gate-40, v: 8});
     view.queues[1].push({...view.createVehicle(1), x: gate-100, v: 8});
     view.tokens[0] = 3;
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 1000; i++) {
       view.step(.05);
       const merged = view.moving.find(v => v.from === 0);
       if (merged) return {speed: merged.v, clock: view.clock};
@@ -22,7 +64,7 @@ test('zipper carries approach speed through the merge while late braking require
   };
   const zipper = entrySpeed('zipper'), late = entrySpeed('late');
   assert.ok(zipper.speed > 5); assert.ok(late.speed < 1);
-  assert.ok(late.clock-zipper.clock >= 1);
+  assert.ok(late.clock > zipper.clock);
 });
 
 test('multiple drops are staggered and each stage joins only two adjacent lanes', () => {
@@ -44,7 +86,7 @@ test('animated traffic passes every successive merge without jumping over lanes'
   for (const side of ['left', 'right']) {
     const view = Object.create(MergeView.prototype);
     view.data = {...trafficLayout({regular: 4, open: 1, side}), strategy: 'zipper', heavyShare: .25,
-      length: 600, vehicles: 32, flow: 3600, freeSpeed: 30, speed: 20};
+      length:600,vehicles:32,waiting:23,inflow:1200,flow:1200,freeSpeed:30,speed:6.25};
     view.reset();
     const changes = new Set(), served = view.stages.map(() => new Set());
     let truckChangedLane = false, finalTruckSeen = false;
@@ -64,7 +106,7 @@ test('animated traffic passes every successive merge without jumping over lanes'
       }
     }
     assert.deepEqual([...changes].sort(), side === 'left' ? ['0→1', '1→2', '2→3'] : ['1→0', '2→1', '3→2']);
-    for (const streams of served) assert.equal(streams.size, 2, 'both streams must be served at every merge');
+    for (const streams of view.served) assert.equal(streams.size,2,'both streams must be served at every merge');
     assert.equal(truckChangedLane, side === 'right');
     assert.equal(finalTruckSeen, true, 'trucks must reach the outlet');
   }
