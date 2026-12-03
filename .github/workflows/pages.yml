@@ -37,12 +37,12 @@ jobs:
       - name: Verify JavaScript
         run: npm test
       - name: Verify importers
-        run: python -m unittest test_import_osm test_import_bast test_import_geography
+        run: python -m unittest discover -s tests/python -p "test_*.py"
       - name: Restore matching prepared results
         uses: actions/cache@v4
         with:
           path: data/prepared
-          key: traffic-prepared-v1-${{ hashFiles('data/network.json', 'data/bast.json', 'data/geography.json', 'prepare-data.mjs', 'prepared-data.js', 'network.js', 'bast.js', 'traffic-flow.js', 'model.js', 'map-interaction.js') }}
+          key: traffic-prepared-v1-${{ hashFiles('data/network.json', 'data/bast.json', 'data/geography.json', 'src/build/prepare-data.mjs', 'src/data/prepared-data.js', 'src/simulation/network.js', 'src/data/bast.js', 'src/simulation/traffic-flow.js', 'src/simulation/model.js', 'src/map/map-interaction.js') }}
       - name: Prepare minute results and build static site
         run: npm run build
       - name: Version successfully refreshed source data

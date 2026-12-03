@@ -1,4 +1,4 @@
-import {matchStations} from './network.js';
+import {matchStations} from '../simulation/network.js';
 
 export const DAY_TYPES = ['weekday', 'saturday', 'sunday'];
 const sameRoad = (segment, road) => segment.road.split(';').some(ref => ref.replace(/\s/g, '') === road);

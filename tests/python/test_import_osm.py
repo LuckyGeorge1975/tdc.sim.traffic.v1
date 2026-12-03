@@ -10,7 +10,7 @@ import urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
-import import_osm as osm
+from src.imports import import_osm as osm
 
 
 WAY = {'type': 'way', 'id': 42, 'nodes': [101, 102, 103],

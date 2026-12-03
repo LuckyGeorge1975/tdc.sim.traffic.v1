@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {MIN_MAP_ZOOM, MAX_MAP_ZOOM, nearestOnLine, hitTestMotorway, cellAtFraction, sliceLine, sectionGeometry, focusCamera} from './map-interaction.js';
+import {MIN_MAP_ZOOM, MAX_MAP_ZOOM, nearestOnLine, hitTestMotorway, cellAtFraction, sliceLine, sectionGeometry, focusCamera} from '../../src/map/map-interaction.js';
 
 test('road picking chooses the nearest carriageway and ignores ramps and empty map space', () => {
   const roads = [

@@ -5,9 +5,9 @@ import math
 import pathlib
 import sys
 
-from import_osm import ENDPOINTS, ImportFailure, atomic_json, fetch_tile, validate, positive_int
+from .import_osm import ENDPOINTS, ImportFailure, atomic_json, fetch_tile, validate, positive_int
 
-ROOT = pathlib.Path(__file__).resolve().parent
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 BOX = (49.65, 7.6, 50.6, 9.65)
 
 

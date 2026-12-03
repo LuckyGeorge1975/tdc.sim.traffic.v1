@@ -2,16 +2,15 @@ import {readFile, writeFile, mkdir, rename, access} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
-import {attachProfiles} from './network.js';
-import {assignBastProfiles, validateBastData} from './bast.js';
-import {buildFlowGraph, bindBoundaryDemand, NetworkSimulation} from './traffic-flow.js';
-import {edges, demand as syntheticDemand} from './model.js';
-import {sectionGeometry} from './map-interaction.js';
-import {packCheckpoints, PREPARED_VERSION} from './prepared-data.js';
+import {attachProfiles} from '../simulation/network.js';
+import {assignBastProfiles, validateBastData} from '../data/bast.js';
+import {buildFlowGraph, bindBoundaryDemand, NetworkSimulation} from '../simulation/traffic-flow.js';
+import {edges, demand as syntheticDemand} from '../simulation/model.js';
+import {sectionGeometry} from '../map/map-interaction.js';
+import {packCheckpoints, PREPARED_VERSION} from '../data/prepared-data.js';
 
-const root = new URL('./', import.meta.url), output = new URL('data/prepared/', root);
-const inputs = ['data/network.json', 'data/bast.json', 'data/geography.json', 'prepare-data.mjs', 'prepared-data.js',
-  'network.js', 'bast.js', 'traffic-flow.js', 'model.js', 'map-interaction.js'];
+const root = new URL('../../', import.meta.url), output = new URL('data/prepared/', root);
+const inputs = ["data/network.json","data/bast.json","data/geography.json","src/build/prepare-data.mjs","src/data/prepared-data.js","src/simulation/network.js","src/data/bast.js","src/simulation/traffic-flow.js","src/simulation/model.js","src/map/map-interaction.js"];
 const contents = await Promise.all(inputs.map(path => readFile(new URL(path, root)).catch(error => {
   throw Error(`${path} fehlt. Zuerst npm run import:data ausführen. ${error.message}`);
 })));

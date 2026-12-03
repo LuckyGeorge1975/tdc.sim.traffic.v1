@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {dayWeights, dayLabel, meanObservation, meanSnapshots, laneChoices} from './day-selection.js';
+import {dayWeights, dayLabel, meanObservation, meanSnapshots, laneChoices} from '../../src/simulation/day-selection.js';
 
 test('weekday defaults share one profile and selected calendar days determine their actual weights', () => {
   assert.deepEqual(dayWeights([0, 1, 2, 3, 4]), [{day: 'weekday', weight: 1}]);

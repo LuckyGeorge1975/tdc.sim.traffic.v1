@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Worker} from 'node:worker_threads';
-import {buildFlowGraph, bindBoundaryDemand, NetworkSimulation} from './traffic-flow.js';
+import {buildFlowGraph, bindBoundaryDemand, NetworkSimulation} from '../../src/simulation/traffic-flow.js';
 import http from 'node:http';
 import {gzipSync} from 'node:zlib';
-import {packCheckpoints} from './prepared-data.js';
+import {packCheckpoints} from '../../src/data/prepared-data.js';
 
 const graph = buildFlowGraph(Array.from({length: 8}, (_, i) => ({id: String(i), fromNode: i, toNode: i+1,
   length: 500, lanes: 1, kind: 'motorway', maxspeed: '100', road: 'A5'})));
@@ -14,7 +14,7 @@ const detector = {id: 'sensor', segmentId: '4', profiles: {
 }};
 
 async function workerFor(t, init = {}) {
-  const moduleUrl = new URL('./traffic-worker.js', import.meta.url).href;
+  const moduleUrl = new URL('../../src/simulation/traffic-worker.js', import.meta.url).href;
   const worker = new Worker(`
     const {parentPort} = require('node:worker_threads');
     globalThis.self = globalThis;
@@ -77,6 +77,21 @@ test('selected-day averages use calendar weights and retain independent nonlinea
   assert.ok(Math.abs(average.totals.balanceError) < 1e-8);
 });
 
+test('manual truck shares change the conserved vehicle mixture while preserving requested vehicle volumes', async t => {
+  const {compute} = await workerFor(t);
+  const cars = await compute(1, 1800, {heavyShare: 0});
+  const mixed = await compute(2, 1800, {heavyShare: .25});
+  const trucks = await compute(3, 1800, {heavyShare: 1});
+  assert.ok(cars.heavy.every(v => v === 0));
+  for (const [result, share] of [[mixed, .25], [trucks, 1]]) {
+    assert.ok(Math.abs(result.totals.generated-cars.totals.generated) < 1e-8);
+    const heavy = result.heavy.reduce((sum, n) => sum+n, 0);
+    assert.ok(Math.abs(heavy/result.totals.vehicles-share) < 1e-8);
+    assert.ok(Math.abs(result.totals.balanceError) < 1e-8);
+    assert.ok(Math.abs(result.totals.pceBalanceError) < 1e-8);
+  }
+});
+
 test('worker loads prepared minutes and resumes custom closures from the unchanged baseline', async t => {
   const demand = bindBoundaryDemand(graph, [detector], 'weekday', 30000, {calibrate: true});
   const sim = new NetworkSimulation(graph, demand), frames = [];
@@ -95,4 +110,10 @@ test('worker loads prepared minutes and resumes custom closures from the unchang
   const actual = await compute(2, 1200, {restriction});
   assert.ok(Math.abs(actual.totals.vehicles-full.snapshot().totals.vehicles) < 1e-8);
   assert.deepEqual(await compute(3, 300), (() => { const s = new NetworkSimulation(graph, demand); s.restore(frames[5]); return s.snapshot(); })());
+  const custom = await compute(4, 1200, {restriction, heavyShare: .25});
+  const changedDemand = {...demand, sources: demand.sources.map(s => ({...s, hours: s.hours.map(h => ({...h, heavyShare: .25}))}))};
+  const changedFull = new NetworkSimulation(graph, changedDemand, {restriction}); changedFull.advanceTo(1200);
+  assert.ok(Math.abs(custom.totals.vehicles-changedFull.snapshot().totals.vehicles) < 1e-8);
+  assert.ok(Math.abs(custom.heavy.reduce((a, b) => a+b, 0)/custom.totals.vehicles-.25) < 1e-8);
+  assert.equal(messages.find(m => m.id === 4 && m.type === 'result').mode, 'computed');
 });

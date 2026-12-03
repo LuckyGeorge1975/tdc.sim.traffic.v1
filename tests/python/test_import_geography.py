@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 
-from import_geography import build, main, simplify
-from import_osm import ImportFailure
+from src.imports.import_geography import build, main, simplify
+from src.imports.import_osm import ImportFailure
 
 
 def way(osm_id, tags, points):

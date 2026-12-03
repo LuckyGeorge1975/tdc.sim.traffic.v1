@@ -2,7 +2,7 @@ import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-const root = path.resolve(fileURLToPath(new URL('./', import.meta.url)));
+const root = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const port = Number(process.argv[2] ?? 8000);
 const types = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.gz': 'application/octet-stream'};
 const server = http.createServer(async (req, res) => {

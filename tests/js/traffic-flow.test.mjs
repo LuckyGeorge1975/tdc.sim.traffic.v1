@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildFlowGraph, allocateJunction, bindBoundaryDemand, NetworkSimulation} from './traffic-flow.js';
+import {buildFlowGraph, allocateJunction, bindBoundaryDemand, NetworkSimulation} from '../../src/simulation/traffic-flow.js';
 
 const segment = (id, fromNode, toNode, extra = {}) => ({id, fromNode, toNode, length: 500, lanes: 1,
   kind: 'motorway', maxspeed: '100', road: 'A5', ...extra});
@@ -32,6 +32,20 @@ test('a section cannot offer an optional lane beyond its narrowest maximum cross
     segment('b', 2, 3, {length: 250, lanes: 3, maxLanes: 3})]);
   assert.equal(graph.cells[0].maxLanes, 3);
   assert.equal(graph.cells[0].optionalLanes, 0);
+});
+
+test('early merging leaves less approach storage but does not award a strategy capacity bonus', () => {
+  const graph = buildFlowGraph(chain().map(s => ({...s, lanes: 2, maxLanes: 2}))), input = demand(graph, 3000, .25);
+  const runs = ['early', 'late', 'zipper'].map(strategy => new NetworkSimulation(graph, input,
+    {restriction: {cell: 1, open: 1, start: 300, end: 1200, strategy}}));
+  assert.equal(runs[0].availableStorage(1, 600), graph.cells[1].storage/2);
+  assert.equal(runs[1].availableStorage(1, 600), graph.cells[1].storage);
+  assert.equal(runs[2].availableStorage(1, 600), graph.cells[1].storage);
+  for (const sim of runs) {
+    assert.equal(sim.capacity(1, 600), graph.cells[1].capacity/2);
+    assert.equal(sim.availableStorage(1, 1300), graph.cells[1].storage);
+    sim.advanceTo(1800); conserved(sim);
+  }
 });
 
 function conserved(sim) {

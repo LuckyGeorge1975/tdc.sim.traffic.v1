@@ -1,4 +1,4 @@
-# Traffic Lab Rhein-Main v0.6.1
+# Traffic Lab Rhein-Main v0.7.0
 
 Node 22+ runs the preparation, local server and tests. Python 3.11+ is needed only for data imports. No third-party packages are required. Live site: https://luckygeorge1975.github.io/tdc.sim.traffic.v1/
 
@@ -7,19 +7,50 @@ npm run prepare
 npm start
 ```
 
+## Project layout
+
+```text
+src/
+  app/         UI controls, rendering and application startup
+  map/         Map rendering, picking and camera geometry
+  styles/      Stylesheets
+  visualization/ Animated lane view and merge illustration
+  simulation/  Network model, solver, worker and day averaging
+  data/        BASt assignment and prepared-data format/loading
+  imports/     Python importers and the on-demand import runner
+  build/       Offline preparation and static-site packaging
+  dev/         Local HTTP server
+tests/
+  js/          JavaScript model and integration tests
+  python/      Offline importer tests
+data/          Versioned datasets and ignored raw/prepared caches
+```
+
+The root retains the static `index.html` entry point, package configuration and documentation. Run npm/Python commands from the project root. Importers are Python modules, for example `python -m src.imports.import_osm`; their output and cache paths remain under the root `data/` directory.
+
 Open http://127.0.0.1:8000. Opening index.html directly from Explorer does not work because browsers block module/data loading on file URLs; the page displays a startup hint. The normalized BASt 2025 profiles, OSM network and geography are versioned in data/. Preparation runs once and skips unchanged inputs on subsequent invocations. Select time, weekdays and traffic source. To study spillback, choose an "Engstellenabschnitt" on the map or in the combobox, the number of open lanes, and the change's start/end times. The chosen road section is highlighted in yellow. All scenarios start empty at midnight.
 
 ## Weekdays and open lanes
 
 Seven toggle buttons select Mo, Di, Mi, Do, Fr, Sa and So. Mo–Fr are selected initially; at least one day remains selected. BASt provides a shared Mo–Fr profile, a Saturday profile and a Sunday/holiday profile, rather than distinct measured Monday–Friday profiles. The UI states this explicitly. Results are the equally weighted mean of the selected calendar days: selecting Mo–Fr plus Sa assigns 5/6 to the weekday run and 1/6 to Saturday. The worker averages the independently simulated outcomes, including queues and conserved vehicle balances; it does not simulate an artificial averaged demand. Standard combinations reuse the existing prepared runs. Custom lane scenarios apply identically to each selected profile before averaging. Detector means use the same calendar weights; sample counts include each underlying profile once, and missing observations stay unknown. Synthetic profiles are identical across all weekdays.
 
-"Offene Fahrstreifen" lists every integer from 0 to the selected cell's maximum. 0 is a full closure. Counts above the regular lane count are labelled "(optional)"; for a 3+1 section the list is 0, 1, 2, 3, 4 (optional). Selecting another section rebuilds the list and defaults to its regular lane count. Using that regular count reuses the unchanged prepared run. Other counts apply only during the selected interval. The importer distinguishes `access:lanes=...|variable` and greater `lanes:conditional` counts from permanently available lanes; the A5's documented variable fourth lane is retained as an optional lane. A physical shoulder alone never implies a usable extra lane. Optional availability is shown only where present in the imported data, which may be incomplete. Each cell retains the narrowest regular and maximum cross section of its members. Selecting an optional lane explicitly increases capacity and available storage; it is not activated automatically by density. Closing/reverting lanes preserves vehicles already present and limits subsequent entry until sufficient space is available.
+"Fahrstreifen" uses toggle buttons for every integer from 0 to the selected cell's maximum. The 0 button is red and means full closure; optional additions are yellow and identified by tooltip and accessible label. The active count has a highlighted outline. A 3+1 section offers 0, 1, 2, 3 and the optional 4. Selecting another section rebuilds the buttons and defaults to its regular count. Using that regular count reuses the unchanged prepared run. Other counts apply only during the selected interval. The importer distinguishes `access:lanes=...|variable` and greater `lanes:conditional` counts from permanently available lanes; the A5's documented variable fourth lane is retained as an optional lane. A physical shoulder alone never implies a usable extra lane. Optional availability is shown only where present in the imported data, which may be incomplete. Each cell retains the narrowest regular and maximum cross section of its members. Selecting an optional lane explicitly increases capacity and available storage; it is not activated automatically by density. Closing/reverting lanes preserves vehicles already present and limits subsequent entry until sufficient space is available.
+
+## Merge strategies, vehicle mix and visualization
+
+Below the lane buttons, select late merging, zipper merging (default), or early merging. The selected policy belongs to the network restriction, and day averaging applies it to every selected profile independently. Early merging reduces usable approach storage in the selected cell to the remaining lanes, so the queue can spill upstream sooner. Late and zipper merging retain all approach storage until the narrowing. All strategies retain the same lane-based capacity; no uncalibrated throughput multiplier favours a particular strategy. In this macroscopic model late and zipper merging therefore have the same aggregate dynamics. Their individual priority/alternating order is illustrated in the lane view, rather than represented as distinct individual-driver waits in the network solver.
+
+The LKW/PKW slider initially follows the selected section's modelled composition, rounded for display. Moving it explicitly overrides the truck share at all network entries for this scenario while retaining the fitted vehicle volumes. Source observations and measurement-table values remain untouched. Light/heavy vehicles and PCE remain conserved. `Profilwerte` clears the override. A different composition must be computed from midnight rather than restored from checkpoints with another vehicle mixture. The worker caches a composition-specific unrestricted run and forks restrictions from its state before their start, so subsequent strategy changes can reuse that work.
+
+Lane composition is derived, never separately editable. Assuming equal vehicle counts per active approach lane, truck share fills right to left: `truckFraction[i] = clamp(lanes * share - (lanes - 1 - i), 0, 1)` with indices from left to right. Thus 4 lanes and 25% trucks yield `[0, 0, 0, 1]`; 37.5% yields `[0, 0, 0.5, 1]`. An optional lane is part of the active approach only when opened; otherwise it is shown as unavailable. Reductions are drawn from the right, a schematic convention rather than an imported worksite layout.
+
+`Visualisierung` opens a modal overlay for the selected cell. It shows vehicle classes and read-only lane fractions, animated queuing/lane changes, and actual selected-time network results for vehicle stock, excess queue, last-minute outflow and an inferred speed (`length * outflow / stock`, with consistent units and a free-speed cap). The animation is a bounded illustrative lane queue driven by those parameters, not a separately validated microscopic forecast or one-to-one trace of the network's fractional vehicles. Zipper alternates ready origin lanes; late merging gives the continuing lane priority with a bounded burst; early merging uses arrival order and a longer advance merge zone. Rendered vehicles do not feed a second traffic count into the network. The modal supports Escape, backdrop and close-button dismissal, stops animation while closed, adapts to viewport/DPR and respects reduced-motion preference.
 
 ## Preparation and deployment
 
 `npm run prepare` builds the flow graph, matches BASt stations, clips selectable sections, fits boundary demand for every source/day combination and simulates standard days at one-minute intervals. BASt weekdays, Saturdays and Sundays have separate runs. Synthetic profiles are identical for all day types and share one run. Float64 checkpoints preserve numerical precision. Results are gzip-compressed in hourly chunks under data/prepared/<input-hash>/; the manifest is replaced only after the complete build succeeds. Failed preparation leaves the previous manifest usable. Input hashes include source data and relevant model/preparation code. Existing complete builds are reused; `npm run prepare -- --force` forces a rebuild. No external API or import runs when the page opens.
 
-The browser loads the prepared graph and only the requested hour. Standard time/day changes restore precomputed states without replaying the simulation. A custom restriction is computed in a module worker, starting from the last unchanged baseline minute at/before its start, or the target if earlier. New lane counts and closure times remain interactive. Four scenario contexts and six hourly chunks are cached in memory; stale calculations are cancelled. Prepared assets are generated outputs and are not committed; their reproducible inputs and scripts are committed. The deploy workflow caches results and publishes them with the site.
+The browser loads the prepared graph and only the requested hour. Standard time/day changes restore precomputed states without replaying the simulation. A custom restriction is computed in a module worker, starting from the last unchanged baseline minute at/before its start, or the target if earlier. New lane counts and closure times remain interactive. Eight scenario contexts and six hourly chunks are cached in memory; stale calculations are cancelled. Prepared assets are generated outputs and are not committed; their reproducible inputs and scripts are committed. The deploy workflow caches results and publishes them with the site.
 
 ```powershell
 # Only when source data should change (downloads can take several minutes):
@@ -44,9 +75,9 @@ Manual wheel/button zoom and automatic section focus share limits of 0.5× to 12
 The supplied data/geography.json contains 5,373 OSM features over a wider context around the simulation area: 162 places, 1,843 peaks, 1,140 forest polygons, 1,072 residential polygons, 1,007 river ways and 149 water polygons (source timestamp 2026-12-01T20:58:13Z). Labels are selected by priority and available space. This is a selected orientation layer, not a complete topographic survey or an elevation/shaded-relief model; multipolygon relations are not assembled. Only closed way polygons exceeding minimum area are included, and linework is simplified with a 20 m ground tolerance. Foreground traffic and stations use the same projection as the background.
 
 ```powershell
-python import_geography.py
-python import_geography.py --refresh
-python import_geography.py --input saved-overpass.json
+python -m src.imports.import_geography
+python -m src.imports.import_geography --refresh
+python -m src.imports.import_geography --input saved-overpass.json
 ```
 
 The geography importer makes 16 sequential cached queries to avoid large Overpass responses timing out. --tiles changes the number per axis; --endpoint can be repeated to replace the fallback list. Raw responses are stored in data/geography-cache and excluded from Git. The derived geography.json is intended to be versioned. Failed or partial imports preserve the existing output. No online map tiles or external frontend libraries are required; once imported, the orientation layers work offline. Missing geography does not block the simulation. Attribution: [OpenStreetMap contributors, ODbL](https://www.openstreetmap.org/copyright).
@@ -99,9 +130,9 @@ The importer downloads the official [2025 motorway hourly archive](https://www.b
 The CP1252, semicolon-separated national TXT is streamed without extraction. Stations are selected by official WGS84 coordinates in the OSM bounding box. Eight-digit station IDs combine TKNR and Zst. data/bast.json records coordinates, destinations, lane metadata, sample counts, profiles, source URLs, SHA-256 hashes, processing rules and import timestamp. Raw downloads are cached in data/bast-cache, excluded from Git. The compact derived JSON is intended to be versioned.
 
 ```powershell
-python import_bast.py --year 2025
-python import_bast.py --refresh
-python import_bast.py --input data/bast-cache/2025_A_S.zip --metadata data/bast-cache/stations-2025.csv
+python -m src.imports.import_bast --year 2025
+python -m src.imports.import_bast --refresh
+python -m src.imports.import_bast --input data/bast-cache/2025_A_S.zip --metadata data/bast-cache/stations-2025.csv
 ```
 
 Offline imports require both --input and --metadata. --cache-dir and --output select alternative paths. Failed imports preserve an existing bast.json; output is replaced atomically after processing succeeds. Downloads retry transient failures up to three times. Cache has no automatic expiry. Other --year values require the same published schema and URL layout; 2025 is verified.
@@ -122,9 +153,9 @@ The importer downloads motorway and motorway_link ways, including whole ways cro
 The importer queries four tiles sequentially and deduplicates whole ways by OSM ID. Public Overpass instances provide fallback, up to two attempts per endpoint and 60-second HTTP timeouts. See the [instance list and usage policies](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances). Successful responses are cached in data/osm-cache; restarting reuses them. --refresh requests newer data. Responses may have differing OSM timestamps; the output records the oldest and all distinct timestamps. Partial responses are rejected; failed/interrupted imports preserve an existing network.json. The normalized network is versioned; raw cache files are excluded from Git.
 
 ```powershell
-python import_osm.py --tiles 4
-python import_osm.py --endpoint https://your-overpass-server/api/interpreter --attempts 3 --timeout 90
-python import_osm.py --input overpass.json
+python -m src.imports.import_osm --tiles 4
+python -m src.imports.import_osm --endpoint https://your-overpass-server/api/interpreter --attempts 3 --timeout 90
+python -m src.imports.import_osm --input overpass.json
 ```
 
 --endpoint can be repeated to replace the fallback list. --tiles 4 makes 16 smaller queries with separate cache entries. --cache-dir and --output select paths. Offline input must be Overpass JSON with full way geometry; PBF is not supported. The live import produced 29,469 unique directed segments, source timestamp 2026-12-01T20:58:13Z. The v0.4 simulation mesh contains 3,638 cells, 340 origins and 309 exits; 107 cells use assumed lane counts. Weekday BASt fitting uses 137 source groups, 162 detectors and profiles for 320 origins; 20 entries have no profile. At 08:00 the uncongested boundary-fit residual is about 14%; this is not a validation error for predicted real congestion.
@@ -133,10 +164,10 @@ python import_osm.py --input overpass.json
 
 ```powershell
 npm test
-python -m unittest -v test_import_bast test_import_osm test_import_geography
+python -m unittest discover -s tests/python -p "test_*.py"
 ```
 
-52 JavaScript tests and 36 Python tests cover import quality, geography layer classification/simplification, provenance, source/meter separation, graph connections, conservation of vehicles/PCE, finite storage, upstream spillback, blocked off-ramps, weighted merges, exact closure times, clearance after reopening, missing sources, joint boundary estimation, deterministic checkpoint replay, cancellation of stale worker requests, nearest-carriageway picking, section-boundary clipping, bounded camera focus, lossless binary preparation, invalid chunks, prepared worker results/custom restriction reuse, calendar-weighted independent day averages, section-specific lane choices and optional-lane metadata/capacity/storage.
+57 JavaScript tests and 36 Python tests cover import quality, geography layer classification/simplification, provenance, source/meter separation, graph connections, conservation of vehicles/PCE, finite storage, upstream spillback, blocked off-ramps, weighted merges, exact closure times, clearance after reopening, missing sources, joint boundary estimation, deterministic checkpoint replay, cancellation of stale worker requests, nearest-carriageway picking, section-boundary clipping, bounded camera focus, lossless binary preparation, invalid chunks, prepared worker results/custom restriction reuse, calendar-weighted independent day averages, section-specific lane choices and optional-lane metadata/capacity/storage.
 
 An independent pass over the national BASt archive recomputed 54 hourly bins and sample counts (three stations, both directions, three day types, 00:00/08:00/17:00); all agreed exactly after rounding. For example, Heusenstamm A3 R1 has 5,195.096 vehicles/hour from 230 valid 08:00 weekday observations; R2 has 3,797.068 from 234 observations. Missing Rödelheim observations stayed null.
 

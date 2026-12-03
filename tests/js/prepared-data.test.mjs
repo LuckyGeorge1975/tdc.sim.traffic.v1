@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {packCheckpoints, unpackCheckpoint} from './prepared-data.js';
-import {buildFlowGraph, bindBoundaryDemand, NetworkSimulation} from './traffic-flow.js';
+import {packCheckpoints, unpackCheckpoint} from '../../src/data/prepared-data.js';
+import {buildFlowGraph, bindBoundaryDemand, NetworkSimulation} from '../../src/simulation/traffic-flow.js';
 
 const graph = buildFlowGraph(Array.from({length: 5}, (_, i) => ({id: String(i), fromNode: i, toNode: i+1,
   length: 500, lanes: 2, kind: 'motorway', maxspeed: '100', road: 'A5'})));

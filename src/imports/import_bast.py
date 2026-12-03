@@ -19,9 +19,9 @@ import urllib.error
 import urllib.request
 import zipfile
 
-from import_osm import BOX, ImportFailure, atomic_json, positive_int
+from .import_osm import BOX, ImportFailure, atomic_json, positive_int
 
-ROOT = pathlib.Path(__file__).resolve().parent
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASE = 'https://www.bast.de/DE/Themen/Digitales/HF_1/Massnahmen/verkehrszaehlung/'
 COMPASS = {'N': 0, 'NO': 45, 'O': 90, 'SO': 135, 'S': 180, 'SW': 225, 'W': 270, 'NW': 315}
 DAY_TYPES = ('weekday', 'saturday', 'sunday')

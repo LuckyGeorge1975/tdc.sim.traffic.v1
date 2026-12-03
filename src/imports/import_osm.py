@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-P = pathlib.Path(__file__).resolve().parent
+P = pathlib.Path(__file__).resolve().parents[2]
 BOX = (49.82, 8.15, 50.38, 9.12)
 ENDPOINTS = (
     'https://ovp.dresel.systems/api/interpreter',

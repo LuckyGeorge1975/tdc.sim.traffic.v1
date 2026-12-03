@@ -1,7 +1,9 @@
-import {TrafficMap} from './traffic-map.js';
-import {cellAtFraction} from './map-interaction.js';
-import {fetchGzip, PREPARED_VERSION} from './prepared-data.js';
-import {dayWeights, dayLabel, meanObservation, laneChoices} from './day-selection.js';
+import {TrafficMap} from '../map/traffic-map.js';
+import {cellAtFraction} from '../map/map-interaction.js';
+import {fetchGzip, PREPARED_VERSION} from '../data/prepared-data.js';
+import {dayWeights, dayLabel, meanObservation, laneChoices} from '../simulation/day-selection.js';
+import {MERGE_STRATEGIES, laneComposition} from '../simulation/merging.js';
+import {MergeView} from '../visualization/merge-view.js';
 
 const $ = id => document.getElementById(id);
 const nf = new Intl.NumberFormat('de-DE', {maximumFractionDigits: 0});
@@ -16,6 +18,8 @@ const optionByCell = new Map();
 let sections = new Map();
 const selectedDays = new Set([0, 1, 2, 3, 4]);
 let laneCell = null;
+let mergeStrategy = 'zipper', heavyShareOverride = null, latestSnapshot = null;
+const mergeView = new MergeView($('merge-canvas'));
 const clock = seconds => String(Math.floor(seconds/3600)).padStart(2, '0')+':'+String(Math.floor(seconds/60)%60).padStart(2, '0');
 
 const mapView = new TrafficMap(canvas, {
@@ -116,12 +120,13 @@ function render() {
   $('clock').textContent = clock(hour*3600);
   const label = dayLabel(selectedDays);
   $('results-title').textContent = `Simulationsergebnisse · ${selectedDays.size > 1 ? 'Durchschnitt ' : ''}${label}`;
-  $('day-summary').textContent = `${label} ausgewählt · ${selectedDays.size > 1 ? 'Durchschnitt aus '+selectedDays.size+' Tagen' : 'ein Tag'}`;
-  $('day-note').textContent = empirical ? 'BASt: Mo–Fr teilen ein gemeinsames Profil; Sa und So/Feiertage haben eigene Profile.'
-    : 'Die synthetischen Profile sind an allen Wochentagen gleich.';
-  $('data-tag').textContent = empirical ? `BASt ${bast.year} · Netzsimulation` : 'Synthetische Netzsimulation';
+  const manualMix = heavyShareOverride != null && closureCells.has($('bottleneck').value);
+  $('data-tag').textContent = (empirical ? `BASt ${bast.year} · Netzsimulation` : 'Synthetische Netzsimulation')
+    + (manualMix ? ` · LKW ${Math.round(heavyShareOverride*100)} % (Szenario)` : '');
   $('subtitle').textContent = 'Autobahnverkehr · Verkehrsströme und Rückstau im verbundenen Netz';
   $('station-legend').hidden = !empirical;
+  updateScenarioControls();
+  updateSectionView();
   if (!snapshot) {
     for (const id of ['flow', 'queue', 'over']) $(id).textContent = '…';
     $('balance').textContent = '';
@@ -175,6 +180,7 @@ function render() {
       + `Messmittel: Stunde ab ${clock(Math.floor(hour)*3600)}; Netzabfluss: letzte Minute vor ${clock(hour*3600)}. `
       + 'Messungen werden mit dem weitergereichten Netzverkehr verglichen; interne Zählstellen erzeugen keine zusätzlichen Fahrzeuge. '
       + 'Abweichungen zeigen auch die vereinfachten Randzuflüsse und Abbiegeanteile. „—“ bedeutet fehlende Messdaten.';
+    if (manualMix) $('quality').textContent += ` Modell-LKW-Anteil manuell: ${Math.round(heavyShareOverride*100)} %. Die Messwertspalten bleiben unverändert.`;
   } else {
     $('table-title').textContent = 'Netzabschnitte nach Rückstau · erste 100';
     $('input-heading').textContent = 'Fahrzeuge'; $('sample-heading').textContent = 'Belegung';
@@ -193,27 +199,78 @@ function render() {
 
 function syncLaneChoices() {
   const id = closureCells.get($('bottleneck').value), cell = graph?.cells[id];
-  if (!cell) { laneCell = null; $('open-lanes').replaceChildren(); $('lane-note').textContent = 'Zuerst einen Autobahnabschnitt auswählen.'; return; }
+  if (!cell) { laneCell = null; $('open-lanes').replaceChildren(); delete $('open-lanes').dataset.value; $('lane-note').textContent = 'Zuerst einen Autobahnabschnitt auswählen.'; return; }
   if (laneCell === id) return;
   laneCell = id;
-  $('open-lanes').replaceChildren(...laneChoices(cell).map(({open, label}) => new Option(label, String(open))));
-  $('open-lanes').value = String(cell.lanes);
+  $('open-lanes').replaceChildren(...laneChoices(cell).map(({open, label}) => {
+    const button = document.createElement('button'); button.type = 'button'; button.textContent = String(open);
+    button.dataset.open = String(open); button.dataset.optional = String(open > cell.lanes);
+    button.title = label; button.setAttribute('aria-label', `${open} offene Fahrstreifen${open === 0 ? ': Vollsperrung' : open > cell.lanes ? ' (optional)' : ''}`);
+    button.setAttribute('aria-pressed', String(open === cell.lanes)); return button;
+  }));
+  $('open-lanes').dataset.value = String(cell.lanes);
   $('lane-note').textContent = `${cell.lanes} regulär${cell.optionalLanes ? ' + '+cell.optionalLanes+' optional' : ''} in dieser Richtung.`
-    + (cell.assumedLanes ? ' Reguläre Zahl mangels OSM-Angabe angenommen.' : '')
-    + (cell.optionalLanes ? ' Optional nur bei Freigabe; keine automatische Aktivierung.' : '');
+    + (cell.assumedLanes ? ' Reguläre Zahl mangels OSM-Angabe angenommen.' : '');
 }
 
 function readRestriction() {
   const cell = closureCells.get($('bottleneck').value), selected = cell !== undefined;
   syncLaneChoices();
-  for (const id of ['open-lanes', 'closure-start', 'closure-end']) $(id).disabled = !selected;
+  for (const id of ['closure-start', 'closure-end']) $(id).disabled = !selected;
+  $('open-lanes').setAttribute('aria-disabled', String(!selected));
+  updateScenarioControls();
   if (!selected) return null;
   const toSeconds = value => { const [h, m] = value.split(':').map(Number); return h*3600+m*60; };
   const start = toSeconds($('closure-start').value), end = toSeconds($('closure-end').value);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw Error('Das Sperrende muss nach dem Sperrbeginn liegen.');
-  const open = Number($('open-lanes').value), maximum = graph.cells[cell].maxLanes ?? graph.cells[cell].lanes;
+  const open = Number($('open-lanes').dataset.value), maximum = graph.cells[cell].maxLanes ?? graph.cells[cell].lanes;
   if (!Number.isInteger(open) || open < 0 || open > maximum) throw Error('Ungültige Zahl offener Fahrstreifen.');
-  return open === graph.cells[cell].lanes ? null : {cell, open, start, end};
+  return open === graph.cells[cell].lanes ? null : {cell, open, start, end, strategy: mergeStrategy};
+}
+
+function currentHeavyShare(cell) {
+  if (heavyShareOverride != null) return heavyShareOverride;
+  const contents = latestSnapshot?.contents[cell?.id], heavy = latestSnapshot?.heavy[cell?.id];
+  return contents-heavy > 1e-8 ? Math.max(0, Math.min(1, heavy/(contents-heavy))) : .15;
+}
+
+function updateScenarioControls() {
+  const cell = graph?.cells[closureCells.get($('bottleneck').value)], enabled = Boolean(cell);
+  for (const button of $('merge-strategies').querySelectorAll('button')) button.disabled = !enabled;
+  $('heavy-share').disabled = !enabled; $('visualize').disabled = !enabled;
+  const percentage = Math.round(currentHeavyShare(cell)*100);
+  $('heavy-share').value = String(percentage);
+  const label = `${heavyShareOverride == null ? '≈ ' : ''}${percentage} % LKW · ${100-percentage} % PKW`;
+  $('heavy-share-label').textContent = label; $('heavy-share').setAttribute('aria-valuetext', label);
+  $('reset-heavy').hidden = heavyShareOverride == null;
+}
+
+function updateSectionView() {
+  const dialog = $('merge-dialog'); if (!dialog.open) return;
+  const cell = graph?.cells[closureCells.get($('bottleneck').value)];
+  if (!cell) { dialog.close(); return; }
+  const time = snapshot?.time ?? +$('time').value*60;
+  const open = activeRestriction && time >= activeRestriction.start && time < activeRestriction.end ? activeRestriction.open : cell.lanes;
+  const vehicles = snapshot ? Math.max(0, snapshot.contents[cell.id]-snapshot.heavy[cell.id]) : null;
+  const flow = snapshot?.flow[cell.id] ?? null;
+  const speed = vehicles > 1e-8 ? Math.min(cell.speed, cell.length*flow/vehicles/3600) : null;
+  $('merge-section-name').textContent = $('bottleneck').selectedOptions[0]?.textContent || cell.road;
+  $('merge-status').textContent = snapshot
+    ? `${clock(time)} · ${dayLabel(selectedDays)} · ${MERGE_STRATEGIES[mergeStrategy].label} · ${open} offene Fahrstreifen`
+    : $('compute-status').textContent;
+  $('section-vehicles').textContent = format(vehicles); $('section-flow').textContent = format(flow);
+  $('section-queue').textContent = format(snapshot?.queue[cell.id]);
+  $('section-speed').textContent = speed == null ? '—' : decimal.format(speed*3.6)+' km/h';
+  const maximum = cell.maxLanes ?? cell.lanes, approach = Math.max(cell.lanes, open), mix = laneComposition(approach, currentHeavyShare(cell));
+  $('lane-mix').replaceChildren(...Array.from({length: maximum}, (_, index) => {
+    const item = document.createElement('div'); item.setAttribute('role', 'listitem');
+    item.textContent = mix[index] ? `Spur ${maximum-index}: ${Math.round(mix[index].cars*100)} % PKW · ${Math.round(mix[index].trucks*100)} % LKW`
+      : `Spur ${maximum-index}: optional, nicht freigegeben`;
+    return item;
+  }));
+  mergeView.setData({id: cell.id, time, regular: cell.lanes, maximum: cell.maxLanes ?? cell.lanes,
+    open, strategy: mergeStrategy, heavyShare: currentHeavyShare(cell), length: cell.length,
+    freeSpeed: cell.speed, speed, vehicles, flow});
 }
 
 let debounce = null;
@@ -228,15 +285,23 @@ function requestSimulation() {
     $('compute-status').textContent = error.message; $('sim-progress').hidden = true; render(); return;
   }
   render();
-  $('compute-status').textContent = activeRestriction ? 'Berechne Fahrstreifenszenario …' : 'Lade vorberechneten Tagesverlauf …';
+  const heavyShare = closureCells.has($('bottleneck').value) ? heavyShareOverride : null;
+  $('compute-status').textContent = activeRestriction || heavyShare != null ? 'Berechne Netzszenario …' : 'Lade vorberechneten Tagesverlauf …';
   $('sim-progress').hidden = false; $('sim-progress').value = 0;
   $('status').textContent = 'Berechnung mit Fahrzeugerhaltung und begrenztem Stauraum. Karte und Tabelle werden danach aktualisiert.';
   debounce = setTimeout(() => worker.postMessage({type: 'compute', id,
-    seconds: +$('time').value*60, source: $('source').value, days: dayWeights(selectedDays), restriction: activeRestriction}), 100);
+    seconds: +$('time').value*60, source: $('source').value, days: dayWeights(selectedDays), restriction: activeRestriction, heavyShare}), 100);
 }
 
 for (const id of ['time', 'source', 'open-lanes', 'closure-start', 'closure-end']) $(id).addEventListener('input', requestSimulation);
 $('bottleneck').addEventListener('input', () => { focusSelectedSection(); requestSimulation(); });
+$('open-lanes').addEventListener('click', event => {
+  const button = event.target.closest('button[data-open]');
+  if (!button || $('open-lanes').getAttribute('aria-disabled') === 'true' || button.dataset.open === $('open-lanes').dataset.value) return;
+  $('open-lanes').dataset.value = button.dataset.open;
+  for (const item of $('open-lanes').querySelectorAll('button')) item.setAttribute('aria-pressed', String(item === button));
+  $('open-lanes').dispatchEvent(new Event('input', {bubbles: true}));
+});
 for (const button of $('day-buttons').querySelectorAll('button')) button.addEventListener('click', () => {
   const day = Number(button.dataset.day);
   if (selectedDays.has(day)) { if (selectedDays.size === 1) return; selectedDays.delete(day); }
@@ -244,9 +309,25 @@ for (const button of $('day-buttons').querySelectorAll('button')) button.addEven
   for (const item of $('day-buttons').querySelectorAll('button')) item.setAttribute('aria-pressed', String(selectedDays.has(Number(item.dataset.day))));
   requestSimulation();
 });
+$('merge-strategies').addEventListener('click', event => {
+  const button = event.target.closest('button[data-strategy]');
+  if (!button || button.disabled || button.dataset.strategy === mergeStrategy) return;
+  mergeStrategy = button.dataset.strategy;
+  for (const item of $('merge-strategies').querySelectorAll('button')) item.setAttribute('aria-pressed', String(item === button));
+  requestSimulation();
+});
+$('heavy-share').addEventListener('input', () => { heavyShareOverride = +$('heavy-share').value/100; requestSimulation(); });
+$('reset-heavy').addEventListener('click', () => { heavyShareOverride = null; requestSimulation(); });
+$('visualize').addEventListener('click', () => { $('merge-dialog').showModal(); updateSectionView(); mergeView.start(); });
+$('close-merge').addEventListener('click', () => $('merge-dialog').close());
+$('merge-dialog').addEventListener('close', () => mergeView.stop());
+$('merge-dialog').addEventListener('click', event => {
+  const rect = $('merge-dialog').getBoundingClientRect();
+  if (event.target === $('merge-dialog') && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) $('merge-dialog').close();
+});
 
 async function loadJSON(path) {
-  const response = await fetch(path);
+  const response = await fetch(path, {cache: 'no-cache'});
   if (!response.ok) throw Error(`HTTP ${response.status}`);
   return response.json();
 }
@@ -254,13 +335,13 @@ void loadJSON('./data/geography.json').then(data => {
   mapView.setGeography(data);
   $('geography-status').textContent = `Flüsse, Wälder, Orte und Höhenpunkte · OSM ${data.timestamp?.slice(0, 10) || ''}`;
 }).catch(error => {
-  $('geography-status').textContent = 'Orientierungsdaten nicht verfügbar. python import_geography.py ausführen.';
+  $('geography-status').textContent = 'Orientierungsdaten nicht verfügbar. python -m src.imports.import_geography ausführen.';
   $('geography-status').title = error.message;
 });
 try {
   $('compute-status').textContent = 'Lade vorbereitetes Netz und Verkehrsdaten …';
   const manifest = await loadJSON('./data/prepared/manifest.json');
-  const data = await fetchGzip(new URL('./data/prepared/'+manifest.network, import.meta.url), true);
+  const data = await fetchGzip(new URL('../../data/prepared/'+manifest.network, import.meta.url), true);
   if (manifest.version !== PREPARED_VERSION || data.version !== PREPARED_VERSION || manifest.id !== data.id) throw Error('Vorbereitung passt nicht zur Anwendung. Bitte npm run prepare ausführen.');
   net = data.segments; graph = data.graph; sections = new Map(data.sections);
   bast = data.bast; stations = bast.stations; networkStamp = data.networkStamp;
@@ -289,22 +370,23 @@ try {
     roadOptions.append(new Option(`${cell.road || 'Autobahn'} · Richtung ${compass[Math.round(bearing/45)%8]} · Abschnitt ${cell.id+1}`, key));
   }
   if (roadOptions.children.length) $('bottleneck').append(roadOptions);
-  worker = new Worker(new URL('./traffic-worker.js', import.meta.url), {type: 'module'});
+  worker = new Worker(new URL('../simulation/traffic-worker.js', import.meta.url), {type: 'module'});
   worker.onmessage = event => {
     const data = event.data;
     if (data.type === 'ready') { ready = true; requestSimulation(); return; }
     if (data.id !== requestId) return;
     if (data.type === 'progress') {
+      if ($('merge-dialog').open) $('merge-status').textContent = 'Netzszenario wird berechnet …';
       if (data.phase === 'preparing') {
         $('compute-status').textContent = 'Lade Tagesverlauf …'; return;
       }
       $('sim-progress').value = data.target ? data.computed/data.target*100 : 100;
       $('compute-status').textContent = `Berechnet bis ${clock(data.computed)} von ${clock(data.target)} · Bedienung bleibt verfügbar`;
     } else if (data.type === 'result') {
-      snapshot = data.snapshot; $('sim-progress').hidden = true;
+      snapshot = data.snapshot; latestSnapshot = snapshot; $('sim-progress').hidden = true;
       $('compute-status').textContent = data.mode === 'precomputed'
         ? `Vorberechneter Tagesverlauf · ${clock(snapshot.time)} · Start um 00:00 mit leerem Netz`
-        : `Fahrstreifenszenario bis ${clock(snapshot.time)} berechnet · Start um 00:00 mit leerem Netz`;
+        : `Netzszenario bis ${clock(snapshot.time)} berechnet · Start um 00:00 mit leerem Netz`;
       render();
     } else if (data.type === 'error') {
       $('sim-progress').hidden = true; $('compute-status').textContent = 'Netzberechnung fehlgeschlagen: '+data.message;
@@ -315,7 +397,7 @@ try {
     $('sim-progress').hidden = true;
   };
   worker.postMessage({type: 'init', graph, demands: data.demands, baseline: {scenarios: manifest.scenarios,
-    baseUrl: new URL('./data/prepared/'+manifest.id+'/', import.meta.url).href}});
+    baseUrl: new URL('../../data/prepared/'+manifest.id+'/', import.meta.url).href}});
   render();
 } catch (error) {
   $('compute-status').textContent = 'Vorbereitete Daten konnten nicht geladen werden: '+error.message+' Lokal: npm run prepare ausführen und über npm start öffnen.';

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {matchStations} from './network.js';
-import {DAY_TYPES, validateBastData, assignBastProfiles, observationAt, observationState, bastSegmentState} from './bast.js';
+import {matchStations} from '../../src/simulation/network.js';
+import {DAY_TYPES, validateBastData, assignBastProfiles, observationAt, observationState, bastSegmentState} from '../../src/data/bast.js';
 
 const hour = (vehicles = 1000, heavyShare = .1) => ({vehicles, samples: vehicles === null ? 0 : 20,
   heavyShare, heavyMethod: 'sv', heavySamples: 20});

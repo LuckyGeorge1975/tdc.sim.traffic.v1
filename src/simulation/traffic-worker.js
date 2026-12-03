@@ -1,16 +1,18 @@
 import {bindBoundaryDemand, NetworkSimulation} from './traffic-flow.js';
-import {fetchGzip, unpackCheckpoint} from './prepared-data.js';
+import {fetchGzip, unpackCheckpoint} from '../data/prepared-data.js';
 import {meanSnapshots} from './day-selection.js';
 
 let graph = null, detectors = {}, pending = null, running = false, generation = 0;
-const contexts = new Map(), MAX_CONTEXTS = 4, CHECKPOINT_SECONDS = 900;
+const contexts = new Map(), MAX_CONTEXTS = 8, CHECKPOINT_SECONDS = 900;
 const demands = new Map();
+const compositionDemands = new Map();
 let baseline = null;
 const hours = new Map();
 const yieldTask = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function contextFor(request) {
-  const key = JSON.stringify([request.source, request.day, request.restriction]);
+  if (request.heavyShare != null && (!Number.isFinite(request.heavyShare) || request.heavyShare < 0 || request.heavyShare > 1)) throw Error('Ungültiger LKW-Anteil.');
+  const key = JSON.stringify([request.source, request.day, request.heavyShare ?? null, request.restriction]);
   if (contexts.has(key)) {
     const context = contexts.get(key);
     contexts.delete(key); contexts.set(key, context);
@@ -19,7 +21,16 @@ function contextFor(request) {
   const demandKey = request.source+':'+request.day;
   if (!demands.has(demandKey)) demands.set(demandKey,
     bindBoundaryDemand(graph, detectors[request.source] || [], request.day, 30000, {calibrate: request.source === 'bast'}));
-  const demand = demands.get(demandKey);
+  let demand = demands.get(demandKey);
+  if (request.heavyShare != null) {
+    const compositionKey = demandKey+':'+request.heavyShare;
+    if (!compositionDemands.has(compositionKey)) {
+      compositionDemands.set(compositionKey, {...demand, sources: demand.sources.map(source => ({...source,
+        hours: source.hours.map(obs => obs?.vehicles == null ? obs : {...obs, heavyShare: request.heavyShare})}))});
+      if (compositionDemands.size > 12) compositionDemands.delete(compositionDemands.keys().next().value);
+    }
+    demand = compositionDemands.get(compositionKey);
+  }
   const simulation = new NetworkSimulation(graph, demand, {restriction: request.restriction});
   const context = {simulation, checkpoints: new Map([[0, simulation.checkpoint()]])};
   contexts.set(key, context);
@@ -45,7 +56,16 @@ async function calculate(request, token) {
   const target = request.seconds;
   if (!Number.isFinite(target) || target < 0 || target > 86400) throw Error('Ungültige Tageszeit.');
   let mode = 'computed';
-  if (baseline && target < 86400) {
+  if (request.heavyShare != null && request.restriction) {
+    const seedTime = Math.floor(Math.min(target, request.restriction.start)/60)*60;
+    if (sim.time < seedTime || sim.time > target) {
+      const base = {...request, restriction: null, seconds: seedTime, displayTarget: target};
+      if (!await calculate(base, token) || generation !== token) return null;
+      sim.restore(contextFor(base).simulation.checkpoint());
+      context.checkpoints.set(seedTime, sim.checkpoint());
+    }
+  }
+  if (baseline && request.heavyShare == null && target < 86400) {
     const seedTime = Math.floor(Math.min(target, request.restriction?.start ?? target)/60)*60;
     // A changed bottleneck can reuse the unchanged run only before the restriction starts.
     if (!request.restriction || target <= request.restriction.start || sim.time < seedTime || sim.time > target) {
@@ -68,7 +88,7 @@ async function calculate(request, token) {
       if (Math.abs(sim.time-checkpointTime) < 1e-8) context.checkpoints.set(checkpointTime, sim.checkpoint());
     }
     if (performance.now()-lastProgress > 200) {
-      postMessage({type: 'progress', id: request.id, computed: sim.time, target});
+      postMessage({type: 'progress', id: request.id, computed: sim.time, target: request.displayTarget ?? target});
       lastProgress = performance.now();
     }
     await yieldTask();
@@ -106,7 +126,7 @@ self.onmessage = event => {
   const message = event.data;
   if (message.type === 'init') {
     graph = message.graph; detectors = message.detectors;
-    contexts.clear(); demands.clear(); generation++; pending = null;
+    contexts.clear(); demands.clear(); compositionDemands.clear(); generation++; pending = null;
     baseline = message.baseline || null; hours.clear();
     for (const [key, demand] of Object.entries(message.demands || {})) demands.set(key, demand);
     postMessage({type: 'ready'});

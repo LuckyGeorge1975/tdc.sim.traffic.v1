@@ -10,7 +10,7 @@ import zipfile
 from contextlib import redirect_stdout, redirect_stderr
 from unittest.mock import patch
 
-import import_bast as bast
+from src.imports import import_bast as bast
 
 
 METADATA_COLUMNS = ['TK_Nr', 'DZ_Nr', 'DZ_Name', 'Str_Kl', 'Str_Nr', 'Koor_WGS84_N',
