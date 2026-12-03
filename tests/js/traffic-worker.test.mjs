@@ -111,11 +111,11 @@ test('manual truck shares change the conserved vehicle mixture while preserving 
   }
 });
 
-test('worker loads prepared minutes and resumes custom closures from the unchanged baseline', async t => {
+test('worker replays from five-minute baselines and resumes custom closures exactly', async t => {
   const demand = bindBoundaryDemand(graph, [detector], 'weekday', 30000, {calibrate: true});
   const sim = new NetworkSimulation(graph, demand), frames = [];
   for (let m = 0; m < 60; m++) { sim.advanceTo(m*60); frames.push(sim.checkpoint()); }
-  const chunk = gzipSync(new Uint8Array(packCheckpoints(frames, graph.cells.length, graph.sources.length, 0)));
+  const chunk = gzipSync(new Uint8Array(packCheckpoints(frames.filter((_,minute)=>minute%5===0), graph.cells.length, graph.sources.length, 0,5)));
   const changedDemand = {...demand,sources:demand.sources.map(s=>({...s,hours:s.hours.map(h=>({...h,heavyShare:.25}))}))};
   const presetSim=new NetworkSimulation(graph,changedDemand),presetFrames=[];
   for(const time of [0,900,1800,2700]){presetSim.advanceTo(time);presetFrames.push(presetSim.checkpoint());}
@@ -124,11 +124,11 @@ test('worker loads prepared minutes and resumes custom closures from the unchang
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
   const {compute, messages} = await workerFor(t, {demands: {'bast:weekday': demand}, baseline: {
-    baseUrl:`http://127.0.0.1:${server.address().port}/`,scenarios:{'bast:weekday':'baseline'},heavyScenarios:{'bast:weekday:0.25':{scenario:'heavy',intervalMinutes:15}}}});
+    baseUrl:`http://127.0.0.1:${server.address().port}/`,scenarios:{'bast:weekday':'baseline'},intervalMinutes:5,heavyScenarios:{'bast:weekday:0.25':{scenario:'heavy',intervalMinutes:15}}}});
   const expected = new NetworkSimulation(graph, demand); expected.restore(frames[30]);
   assert.deepEqual(await compute(1, 1800), expected.snapshot());
   assert.equal(messages.find(m => m.id === 1 && m.type === 'result').mode, 'precomputed');
-  const restriction = {cell: 4, closed: 1, start: 600, end: 1000};
+  const restriction = {cell: 4, closed: 1, start: 660, end: 1000};
   const full = new NetworkSimulation(graph, demand, {restriction}); full.advanceTo(1200);
   const actual = await compute(2, 1200, {restriction});
   assert.ok(Math.abs(actual.totals.vehicles-full.snapshot().totals.vehicles) < 1e-8);
@@ -150,6 +150,11 @@ test('worker loads prepared minutes and resumes custom closures from the unchang
   assert.ok(messages.find(m=>m.id===7&&m.type==='result').auditSteps-stepCount<=73,'uniform truck baseline should restore the 15-minute preset');
   const presetReference=new NetworkSimulation(graph,changedDemand);presetReference.advanceTo(1260);
   assert.deepEqual(presetResult,presetReference.snapshot());
+  const beforeReplay=messages.find(m=>m.id===7&&m.type==='result').auditSteps;
+  const minute29=await compute(8,1740);
+  const reference=new NetworkSimulation(graph,demand);reference.advanceTo(1740);
+  assert.deepEqual(minute29,reference.snapshot());
+  assert.ok(messages.find(m=>m.id===8&&m.type==='result').auditSteps-beforeReplay<=49);
 });
 
 test('parameter bands evaluate independent combinations and source-day averages',async t=>{

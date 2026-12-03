@@ -1,8 +1,16 @@
 import {readdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {packCheckpoints, unpackCheckpoint} from '../data/prepared-data.js';
 
 export const serialize = value => JSON.stringify(value,(_,v) => ArrayBuffer.isView(v) ? Array.from(v) : v);
+export function thinCheckpointChunk(buffer, cells, sources, startMinute, intervalMinutes) {
+  if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1 || 60%intervalMinutes) throw Error('Ungültiger Speicherabstand.');
+  const frames = [];
+  for (let minute=startMinute;minute<startMinute+60;minute+=intervalMinutes)
+    frames.push(unpackCheckpoint(buffer,minute,cells,sources));
+  return packCheckpoints(frames,cells,sources,startMinute,intervalMinutes);
+}
 // v0.9.0 predates engineId. Its published recipe pins this exact solver/format.
 const legacyEngines = {'50c5a1b6b8365b5f6028':'df7fdbec18dce7a510ef69ddf610d0fc0e93f5038dc2860d086a8a41cc3e097d'};
 

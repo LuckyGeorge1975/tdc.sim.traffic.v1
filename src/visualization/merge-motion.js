@@ -1,4 +1,5 @@
 import {chooseMergeOrigin} from '../simulation/merging.js';
+import {desiredLaneSpeed} from './lane-speed.js';
 export const BRAKE = 4, GAP = 2, HEADWAY = 1;
 
 export function advanceVehicle(vehicle, dt, desired, rear = Infinity, leaderSpeed = 0) {
@@ -56,6 +57,7 @@ export function stepMergeView(dt) {
     }
   }
   for (let lane=0;lane<this.approach;lane++) {
+    const desired = desiredLaneSpeed(d,lane);
     const queue = this.queues[lane]; queue.sort((a,b)=>b.x-a.x);
     this.arrivals[lane] = Math.min(2,this.arrivals[lane]+inflow*dt/this.approach);
     if (this.arrivals[lane] >= 1 && queue.length < 80) {
@@ -101,7 +103,8 @@ export function stepMergeView(dt) {
     const front=candidates.filter(other=>other!==v&&other.x>v.x).sort((a,b)=>a.x-b.x)[0];
     const next=this.nextStage(v,v.target), wall=next?.closing===v.target ? next.gate : Infinity;
     const rear=Math.min(front ? front.x-front.length/2 : Infinity,wall);
-    advanceVehicle(v,dt,desired,rear,rear===wall ? 0 : front?.v ?? desired);
+    const mergeSpeed = Math.min(desiredLaneSpeed(d,v.from),desiredLaneSpeed(d,v.target));
+    advanceVehicle(v,dt,mergeSpeed,rear,rear===wall ? 0 : front?.v ?? mergeSpeed);
   }
   const transitioning=[];
   for(const v of this.moving) { if(v.x>=v.end)this.queues[v.target].push(v);else transitioning.push(v); }

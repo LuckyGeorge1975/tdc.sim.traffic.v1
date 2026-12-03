@@ -5,7 +5,7 @@ import path from 'node:path';
 const root = new URL('../../', import.meta.url), dist = new URL('dist/', root);
 const manifest = JSON.parse(await readFile(new URL('data/prepared/manifest.json', root)));
 const files = ['index.html', 'src/styles/styles.css', 'src/app/app.js', 'src/map/traffic-map.js', 'src/map/map-interaction.js', 'src/data/prepared-data.js', 'src/simulation/day-selection.js', 'src/simulation/merging.js', 'src/visualization/merge-view.js',
-  'src/visualization/merge-motion.js', 'src/simulation/traffic-runtime.js', 'src/simulation/restriction.js', 'src/data/scenario-cache.js', 'src/simulation/traffic-layout.js', 'src/simulation/traffic-flow.js', 'src/simulation/traffic-worker.js', 'src/data/bast.js', 'src/simulation/network.js', 'data/geography.json', 'data/prepared/manifest.json',
+  'src/visualization/merge-motion.js', 'src/visualization/lane-speed.js', 'src/simulation/scenario-time.js', 'src/simulation/traffic-runtime.js', 'src/simulation/restriction.js', 'src/data/scenario-cache.js', 'src/simulation/traffic-layout.js', 'src/simulation/traffic-flow.js', 'src/simulation/traffic-worker.js', 'src/data/bast.js', 'src/simulation/network.js', 'data/geography.json', 'data/prepared/manifest.json',
   ...manifest.files.map(path => 'data/prepared/'+path)];
 const assets = files.filter(path => /\.(?:html|css|js)$/.test(path));
 const source = new Map(await Promise.all(assets.map(async path => [path, await readFile(new URL(path, root), 'utf8')])));

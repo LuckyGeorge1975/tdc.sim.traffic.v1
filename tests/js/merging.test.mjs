@@ -4,6 +4,7 @@ import {laneComposition, chooseMergeOrigin} from '../../src/simulation/merging.j
 import {trafficLayout, roadwayOffset, mergeStages} from '../../src/simulation/traffic-layout.js';
 import {MergeView} from '../../src/visualization/merge-view.js';
 import {laneLabel} from '../../src/simulation/traffic-layout.js';
+import {laneSpeedKmh} from '../../src/visualization/lane-speed.js';
 
 test('all strategies preserve continuing traffic and bounded braking under light mixed demand on either side',()=>{
   for(const side of ['left','right'])for(const strategy of ['late','zipper','early']){
@@ -27,13 +28,27 @@ test('flowing initial stock is distributed, high arrival rates work and rate upd
   const view=Object.create(MergeView.prototype);view.canvas={style:{}};view.draw=()=>{};
   const data={...trafficLayout({regular:4,open:4}),id:1,time:60,strategy:'zipper',heavyShare:0,length:500,
     vehicles:4,waiting:0,inflow:8000,flow:8000,freeSpeed:36,speed:36};
-  view.setData(data);assert.ok(view.queues.flat().every(car=>car.v===36));
+  view.setData(data);
+  for(const [lane,queue] of view.queues.entries()) assert.ok(queue.every(car=>Math.abs(car.v-Math.min(36,laneSpeedKmh(lane,data)/3.6))<1e-10));
   const original=view.queues[0][0];view.clock=7;view.setData({...data,time:120,flow:7900});
   assert.equal(view.clock,7);assert.equal(view.queues[0][0],original);
   for(let i=0;i<2400;i++)view.step(.05);
   assert.ok(view.nextVehicleId>=250,'insertion must support about 2000 vehicles per lane and hour');
   assert.equal(laneLabel(2,{regular:3,maximum:4}),'Spur 1');
   assert.equal(laneLabel(3,{regular:3,maximum:4}),'Seitenstreifen');
+});
+
+test('lane display speeds differ in free traffic, respect limits and slow down for congestion',()=>{
+  const data={...trafficLayout({regular:4,open:4}),strategy:'zipper',heavyShare:0,length:1000,vehicles:4,
+    waiting:0,inflow:0,flow:0,freeSpeed:130/3.6,speed:130/3.6};
+  const view=Object.create(MergeView.prototype);view.data=data;view.reset();
+  const original=view.queues.map(queue=>queue[0]);const positions=original.map(car=>car.x);
+  for(let i=0;i<20;i++)view.step(.05);
+  for(const [lane,car] of original.entries())assert.ok(Math.abs((car.x-positions[lane])*3.6-[130,130,110,90][lane])<1e-7);
+  assert.equal(laneSpeedKmh(3,{regular:3,freeSpeed:130/3.6}),90,'optional shoulder uses the right-hand corridor speed');
+  assert.equal(laneSpeedKmh(0,{regular:3,freeSpeed:80/3.6}),80);
+  view.data={...data,speed:5};for(let i=0;i<200;i++)view.step(.05);
+  assert.ok(original.every(car=>car.v<=5.001));
 });
 
 test('a reported queue stays visible when inflow exceeds outflow',()=>{

@@ -2,6 +2,7 @@ import {laneComposition} from '../simulation/merging.js';
 import {roadwayOffset, mergeStages, laneLabel} from '../simulation/traffic-layout.js';
 
 import {BRAKE,GAP,HEADWAY,stepMergeView} from './merge-motion.js';
+import {desiredLaneSpeed, laneSpeedKmh} from './lane-speed.js';
 export {advanceVehicle} from './merge-motion.js';
 
 export class MergeView {
@@ -34,7 +35,7 @@ export class MergeView {
       const lane=this.queues.reduce((best,queue,i)=>queue.length<this.queues[best].length?i:best,0),queue=this.queues[lane];
       const vehicle=this.createVehicle(lane),last=queue.at(-1);
       vehicle.x=last ? last.x-(last.length+vehicle.length)/2-GAP : -vehicle.length/2;
-      vehicle.v=Math.min(this.data.speed ?? this.data.freeSpeed,last?.v ?? this.data.freeSpeed);
+      vehicle.v=Math.min(desiredLaneSpeed(this.data,lane),last?.v ?? Infinity);
       queue.push(vehicle);count++;
     }
   }
@@ -52,8 +53,8 @@ export class MergeView {
     const stock = Math.min(150, Math.max(0, Math.round(d.vehicles || 0)));
     this.particleWeight = Math.max(1,(d.vehicles || 0)/Math.max(1,stock));
     const waiting = Math.min(stock,Math.round((d.waiting || 0)/this.particleWeight));
-    const initialSpeed = Math.max(0,Math.min(d.freeSpeed,d.speed ?? d.freeSpeed));
     for (let lane = 0; lane < this.approach; lane++) {
+      const initialSpeed = desiredLaneSpeed(d,lane);
       const count = Math.floor(stock/this.approach)+(lane < stock%this.approach ? 1 : 0);
       const gate = this.nextStage({passed: -1}, lane)?.gate ?? (d.open ? this.length : this.length*.86);
       const stopped = Math.min(count,Math.floor(waiting/this.approach)+(lane < waiting%this.approach ? 1 : 0));
@@ -136,10 +137,11 @@ export class MergeView {
       ctx.strokeStyle = '#a7bacb'; ctx.setLineDash([12, 9]); ctx.beginPath();
       for (let k = 0; k <= 32; k++) ctx[k ? 'lineTo' : 'moveTo'](left+k/32*roadWidth, y(lane-.5, k/32));
       ctx.stroke(); ctx.setLineDash([]);
-      ctx.fillStyle = '#e5edf5'; ctx.font = '12px system-ui'; ctx.fillText(laneLabel(lane,d),6,y(lane)-5);
+      ctx.fillStyle = '#e5edf5'; ctx.font = '12px system-ui'; ctx.fillText(laneLabel(lane,d),6,y(lane)-13);
       ctx.font = '10px system-ui'; ctx.fillStyle = '#a7bacb';
       const mix = this.mix?.[lane];
-      ctx.fillText(mix ? `${Math.round(mix.trucks*100)} % LKW` : 'optional', 6, y(lane)+11);
+      ctx.fillText(mix ? `${Math.round(mix.trucks*100)} % LKW` : 'optional', 6, y(lane)+1);
+      ctx.fillText(mix ? `${Math.round(laneSpeedKmh(lane,d))} km/h` : 'nicht freigegeben',6,y(lane)+15);
       if (lane >= this.approach || d.closed.includes(lane)) {
         const fraction = lane >= this.approach ? 0 : this.stages.find(stage => stage.closing === lane)?.closure ?? .86;
         const start = left+roadWidth*fraction;

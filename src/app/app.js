@@ -6,6 +6,8 @@ import {MERGE_STRATEGIES, laneComposition} from '../simulation/merging.js';
 import {trafficLayout, laneLabel} from '../simulation/traffic-layout.js';
 import {restrictionPlan} from '../simulation/restriction.js';
 import {MergeView} from '../visualization/merge-view.js';
+import {laneSpeedKmh} from '../visualization/lane-speed.js';
+import {timeSeconds} from '../simulation/scenario-time.js';
 
 const $ = id => document.getElementById(id);
 const nf = new Intl.NumberFormat('de-DE', {maximumFractionDigits: 0});
@@ -224,8 +226,7 @@ function readRestriction() {
   $('open-lanes').setAttribute('aria-disabled', String(!selected));
   updateScenarioControls();
   if (!selected) return null;
-  const toSeconds = value => { const [h, m] = value.split(':').map(Number); return h*3600+m*60; };
-  const start = toSeconds($('closure-start').value), end = toSeconds($('closure-end').value);
+  const start = timeSeconds($('closure-start').value), end = timeSeconds($('closure-end').value,true);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw Error('Das Sperrende muss nach dem Sperrbeginn liegen.');
   const {open, approach, regular, side} = selectedLayout(graph.cells[cell]);
   const lengthMeters = +$('work-length').value, earlyZoneMeters = +$('early-length').value, speedKmh = +$('work-speed').value;
@@ -291,8 +292,10 @@ function updateSectionView() {
   const state = snapshot ?? latestSnapshot;
   if (!state) return;
   const time = snapshot?.time ?? +$('time').value*60;
-  const seconds = id => { const [h, m] = $(id).value.split(':').map(Number); return h*3600+m*60; };
-  const inPeriod = time >= seconds('closure-start') && time < seconds('closure-end');
+  let start, end;
+  try { start = timeSeconds($('closure-start').value); end = timeSeconds($('closure-end').value,true); }
+  catch { $('merge-status').textContent = 'Sperrzeiten prüfen: HH:MM, Sperrende bis 24:00.'; return; }
+  const inPeriod = time >= start && time < end;
   const layout = inPeriod ? selectedLayout(cell) : trafficLayout({regular: cell.lanes, maximum: cell.maxLanes ?? cell.lanes});
   const {open, approach, maximum} = layout;
   const vehicles = Math.max(0,state.contents[cell.id]-state.heavy[cell.id]);
@@ -306,21 +309,24 @@ function updateSectionView() {
   $('section-inflow').textContent = format(inflow);
   $('section-queue').textContent = format(state.queue[cell.id]);
   $('section-speed').textContent = speed == null ? '—' : decimal.format(speed*3.6)+' km/h';
-  $('merge-layout-description').textContent = !inPeriod ? 'Außerhalb des Szenariozeitraums · reguläre Verkehrsführung.'
+  $('merge-layout-description').textContent = !inPeriod ? `Sperrung ${$('closure-start').value}–${$('closure-end').value} aktuell nicht aktiv · reguläre Verkehrsführung.`
     : `${layout.kind === 'shoulder-end' ? 'Ende der Zusatzstreifenfreigabe' : 'Baustelle'} · ${approach} → ${open} Fahrstreifen`
       + (open === 0 ? ' · Vollsperrung' : open < approach ? ` · Einzug von ${layout.side === 'left' ? 'links' : 'rechts'}` : '')
       + (open > 0 && approach-open > 1 ? ` · ${approach-open} versetzte Einzüge` : '')
       + (layout.shift === 'none' ? '' : ` · Fahrbahn nach ${layout.shift === 'left' ? 'links' : 'rechts'} verschwenkt`);
   const mix = laneComposition(approach, currentHeavyShare(cell));
+  const freeSpeed = Math.min(cell.speed,inPeriod && +$('work-speed').value ? +$('work-speed').value/3.6 : cell.speed);
   $('lane-mix').replaceChildren(...Array.from({length: maximum}, (_, index) => {
     const item = document.createElement('div'); item.setAttribute('role', 'listitem');
-    item.textContent = mix[index] ? `${laneLabel(index,layout)}: ${Math.round(mix[index].cars*100)} % PKW · ${Math.round(mix[index].trucks*100)} % LKW`
-      : `${laneLabel(index,layout)}: optional, nicht freigegeben`;
+    const values = [laneLabel(index,layout)+(layout.closed.includes(index) ? ' · endet' : ''),
+      mix[index] ? `${Math.round(mix[index].trucks*100)} % LKW` : 'optional, nicht freigegeben',
+      mix[index] ? `${Math.round(laneSpeedKmh(index,{...layout,freeSpeed}))} km/h` : '—'];
+    for (const [line,value] of values.entries()) { const element = document.createElement(line === 0 ? 'strong' : 'span'); element.textContent = value; item.append(element); }
     return item;
   }));
   mergeView.setData({id: cell.id, time, regular: cell.lanes, maximum: cell.maxLanes ?? cell.lanes,
     ...layout,strategy:mergeStrategy,heavyShare:currentHeavyShare(cell),compositionKey:heavyShareOverride == null ? 'profile' : 'manual:'+heavyShareOverride,length:cell.length,
-    mergeDelay:+$('merge-delay').value, freeSpeed:Math.min(cell.speed,inPeriod && +$('work-speed').value ? +$('work-speed').value/3.6 : cell.speed),
+    mergeDelay:+$('merge-delay').value, freeSpeed,
     speed,vehicles,waiting:state.queue[cell.id],flow,inflow,pending:!snapshot});
 }
 
@@ -481,7 +487,7 @@ try {
     $('compute-status').textContent = 'Der Simulationsprozess ist fehlgeschlagen: '+event.message;
     $('sim-progress').hidden = true;
   };
-  worker.postMessage({type: 'init', graph, demands: data.demands,cacheNamespace:manifest.scenarioId,baseline: {scenarios:manifest.scenarios,heavyScenarios:manifest.heavyScenarios,scenarioId:manifest.scenarioId,
+  worker.postMessage({type: 'init', graph, demands: data.demands,cacheNamespace:manifest.scenarioId,baseline: {scenarios:manifest.scenarios,intervalMinutes:manifest.intervalSeconds/60,heavyScenarios:manifest.heavyScenarios,scenarioId:manifest.scenarioId,
     baseUrl: new URL('../../data/prepared/'+manifest.id+'/', import.meta.url).href}});
   render();
 } catch (error) {

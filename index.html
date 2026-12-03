@@ -16,7 +16,7 @@
 <script>if(location.protocol==='file:')document.getElementById('local-file-help').hidden=false;</script>
 <noscript><p>Bitte JavaScript aktivieren, um Karte und Simulation zu verwenden.</p></noscript>
 <header class="app-header">
-  <div class="brand"><small>TRAFFIC LAB / V0.9.1</small><h1>Rhein-Main</h1></div>
+  <div class="brand"><small>TRAFFIC LAB / V0.10.0</small><h1>Rhein-Main</h1></div>
   <p id="subtitle" class="visually-hidden">Autobahnverkehr · lade Verkehrsdaten …</p>
   <span class="tag" id="data-tag">Lade BASt-Daten …</span>
 </header>
@@ -79,8 +79,8 @@
         <button id="visualize" type="button" disabled>Visualisierung</button>
         <button id="calculate-band" type="button" disabled>Parameterbandbreiten berechnen</button>
         <div class="time-pair">
-          <div class="field"><label for="closure-start">Gültig ab</label><input id="closure-start" type="time" value="07:00" disabled></div>
-          <div class="field"><label for="closure-end">Gültig bis</label><input id="closure-end" type="time" value="09:00" disabled></div>
+          <div class="field"><label for="closure-start">Gültig ab</label><input id="closure-start" type="time" value="00:00" disabled></div>
+          <div class="field"><label for="closure-end">Gültig bis</label><input id="closure-end" type="text" value="24:00" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]|24:00" aria-label="Sperrende im Format HH:MM, bis 24:00" disabled></div>
         </div>
         <div class="map-layers"><h3>Kartengrundlage</h3><label class="checkbox-label" for="show-geography"><input id="show-geography" type="checkbox" checked> Geografische Orientierung</label><p id="geography-status" role="status">Lade Orte und Landschaft …</p></div>
       </div>
@@ -132,9 +132,9 @@
   <canvas id="merge-canvas" width="1000" height="380" aria-describedby="merge-idealization" aria-label="Animierte schematische Spurbelegung und Einfädelvorgänge; LKW werden von rechts nach links verteilt."></canvas>
   <div class="animation-controls"><label for="animation-speed">Animationsgeschwindigkeit</label><input id="animation-speed" type="range" min="0.25" max="4" step="0.25" value="1"><output id="animation-speed-label" for="animation-speed">1×</output></div>
   <div class="merge-legend"><span><i class="dot free"></i>PKW</span><span><i class="dot truck"></i>LKW</span><span><i class="dot jam"></i>gesperrt</span></div>
-  <div id="lane-mix" class="lane-mix" role="list" aria-label="Fahrzeugmix je Zufahrtsspur"></div>
+  <div id="lane-mix" class="lane-mix" role="list" aria-label="Spuren, LKW-Anteile und Animationsgeschwindigkeiten"></div>
   <div class="section-metrics"><article>Fahrzeuge im Abschnitt<strong id="section-vehicles">—</strong></article><article>Wartende Fahrzeuge<strong id="section-queue">—</strong></article><article>Zufluss/h · letzte Minute<strong id="section-inflow">—</strong></article><article>Abfluss/h · letzte Minute<strong id="section-flow">—</strong></article><article>Geschwindigkeit (geschätzt)<strong id="section-speed">—</strong></article></div>
-  <p class="merge-caption">Kennzahlen aus dem Netzmodell für den gewählten Zeitpunkt. Mehrere Fahrstreifen enden nacheinander an versetzten Einzugsstellen. Reißverschluss stimmt die Geschwindigkeiten vorab ab; spätes Einfädeln zeigt unter Last Bremsen und erneutes Anfahren. Fahrwege, Abstände und Bremsverluste sind Szenarioannahmen. Auch Reißverschluss kann bei Überlastung stauen.</p>
+  <p class="merge-caption">Spurgeschwindigkeiten gelten nur für die Animation: Spur 1 bis 90, Spur 2 bis 110, Spur 3 und weitere bis 130 km/h; Streckenlimits und Stau bremsen zusätzlich. Kennzahlen aus dem Netzmodell für den gewählten Zeitpunkt. Mehrere Fahrstreifen enden nacheinander an versetzten Einzugsstellen. Reißverschluss stimmt die Geschwindigkeiten vorab ab; spätes Einfädeln zeigt unter Last Bremsen und erneutes Anfahren. Fahrwege, Abstände und Bremsverluste sind Szenarioannahmen. Auch Reißverschluss kann bei Überlastung stauen.</p>
 </dialog>
 <script type="module" src="src/app/app.js"></script>
 </body>

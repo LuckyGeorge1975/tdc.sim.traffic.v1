@@ -7,7 +7,8 @@ import {buildFlowGraph, bindBoundaryDemand, NetworkSimulation} from '../simulati
 import {sectionGeometry} from '../map/map-interaction.js';
 import {packCheckpoints, PREPARED_VERSION} from '../data/prepared-data.js';
 import {PREPARATION_CONFIG} from './preparation-config.js';
-import {serialize, compatiblePreparation, prunePrepared} from './prepared-reuse.mjs';
+import {STORAGE_CONFIG} from './storage-config.js';
+import {serialize, compatiblePreparation, prunePrepared, thinCheckpointChunk} from './prepared-reuse.mjs';
 
 const root = new URL('../../', import.meta.url), output = new URL('data/prepared/', root);
 // Background geography and scenario-only rules do not invalidate unrestricted days.
@@ -23,7 +24,8 @@ const engineId = engineHash.digest('hex');
 const scenarioHash = createHash('sha256').update(id);
 for (const path of ['src/simulation/restriction.js','src/simulation/traffic-runtime.js','src/data/scenario-cache.js','src/simulation/day-selection.js']) scenarioHash.update(await readFile(new URL(path,root)));
 const scenarioId = scenarioHash.digest('hex').slice(0,20);
-const metadataId = createHash('sha256').update(id).update(await readFile(new URL('src/map/map-interaction.js',root))).digest('hex').slice(0,12);
+const metadataId = createHash('sha256').update(id).update(await readFile(new URL('src/map/map-interaction.js',root)))
+  .update(await readFile(new URL('src/build/storage-config.js',root))).digest('hex').slice(0,12);
 const option = process.argv.find(arg => arg.startsWith('--heavy-shares='));
 const shares = option?.endsWith('=none') ? [] : (option ? option.split('=')[1].split(',').map(Number) : [.1,.15,.2,.25,.3]);
 if (shares.some(value => !Number.isFinite(value) || value < 0 || value > 1)) throw Error('Ungültige vorberechnete LKW-Anteile.');
@@ -50,21 +52,21 @@ else {
   for (const day of days) {
     const key = 'bast:'+day; console.log(`Bereite ${key} vor …`);
     demands[key] = bindBoundaryDemand(graph,assigned.directions,day,30000,{calibrate:PREPARATION_CONFIG.calibrateBast});
-    scenarios[key] = 'bast-'+day;
+    scenarios[key] = 'bast-'+day+'-m'+STORAGE_CONFIG.standardIntervalMinutes;
   }
   data = {version:PREPARED_VERSION,id,segments:assigned.segments,graph,bast,directions:assigned.directions,
     networkStamp:network.timestamp,demands,scenarios,sections:[...sectionGeometry(assigned.segments,graph.locations)]};
   await save(networkName,gzipSync(serialize(data)));
 }
 let reuse;
-if (previous && previous.id !== id && !process.argv.includes('--force')) {
+if (previous && !process.argv.includes('--force')) {
   try { reuse = {manifest:previous,data:JSON.parse(gunzipSync(await readFile(new URL(previous.network,output))))}; } catch {}
 }
 const variants = [], heavyScenarios = {};
 for (const key of ['bast:weekday','bast:saturday','bast:sunday']) {
-  const scenario = data.scenarios[key]; variants.push({key,scenario,interval:1,share:null});
+  const scenario = data.scenarios[key]; variants.push({key,scenario,interval:STORAGE_CONFIG.standardIntervalMinutes,share:null});
   for (const share of heavyShares) {
-    const name = scenario+'-h'+Math.round(share*10000);
+    const name = 'bast-'+key.split(':')[1]+'-h'+Math.round(share*10000);
     variants.push({key,scenario:name,interval:15,share});
     heavyScenarios[key+':'+share] = {scenario:name,intervalMinutes:15};
   }
@@ -76,17 +78,23 @@ for (const variant of variants) {
   if ((await Promise.all(names.map(complete))).every(Boolean)) { console.log(`${variant.scenario}: vorhandene Zustände übernommen.`); continue; }
   if (compatiblePreparation(reuse,data,engineId,variant.key)) {
     const preset = reuse.manifest.heavyScenarios?.[variant.key+':'+variant.share];
-    const old = variant.share == null ? (reuse.manifest.intervalSeconds === 60 ? reuse.manifest.scenarios[variant.key] : null)
-      : preset?.intervalMinutes === variant.interval ? preset.scenario : null;
-    if (old) {
+    const oldInterval = variant.share == null ? reuse.manifest.intervalSeconds/60 : preset?.intervalMinutes;
+    const old = variant.share == null ? reuse.manifest.scenarios[variant.key] : preset?.scenario;
+    if (old && oldInterval > 0 && variant.interval%oldInterval === 0) {
       try {
         const sources = names.map((_,hour) => new URL(`${reuse.manifest.id}/${old}-${String(hour).padStart(2,'0')}.bin.gz`,output));
         await Promise.all(sources.map(source => access(source)));
         for (let hour=0;hour<24;hour++) {
-          await copyFile(sources[hour],new URL(names[hour]+'.tmp',target));
+          if (oldInterval === variant.interval) await copyFile(sources[hour],new URL(names[hour]+'.tmp',target));
+          else {
+            const raw = gunzipSync(await readFile(sources[hour]));
+            const buffer = raw.buffer.slice(raw.byteOffset,raw.byteOffset+raw.byteLength);
+            const packed = thinCheckpointChunk(buffer,data.graph.cells.length,data.graph.sources.length,hour*60,variant.interval);
+            await writeFile(new URL(names[hour]+'.tmp',target),gzipSync(new Uint8Array(packed)));
+          }
           await rename(new URL(names[hour]+'.tmp',target),new URL(names[hour],target));
         }
-        console.log(`${variant.scenario}: identische BASt-Zustände aus vorheriger Vorbereitung übernommen.`); continue;
+        console.log(`${variant.scenario}: identische BASt-Zustände übernommen (${variant.interval}-Minuten-Abstand).`); continue;
       } catch {}
     }
   }
@@ -106,7 +114,7 @@ for (const variant of variants) {
   }
 }
 const manifest = {version:PREPARED_VERSION,id,engineId,scenarioId,metadataId,createdAt:previous?.id === id ? previous.createdAt : new Date().toISOString(),
-  network:id+'/'+networkName,scenarios:data.scenarios,heavyScenarios,heavyShares,intervalSeconds:60,files};
+  network:id+'/'+networkName,scenarios:data.scenarios,heavyScenarios,heavyShares,intervalSeconds:STORAGE_CONFIG.standardIntervalMinutes*60,files};
 await writeFile(new URL('manifest.json.tmp',output),JSON.stringify(manifest));
 await rename(new URL('manifest.json.tmp',output),manifestPath);
 await prunePrepared(output,manifest);

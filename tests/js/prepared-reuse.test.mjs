@@ -4,7 +4,23 @@ import {mkdtemp, mkdir, writeFile, readFile, readdir, rm} from 'node:fs/promises
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {compatiblePreparation, prunePrepared} from '../../src/build/prepared-reuse.mjs';
+import {compatiblePreparation, prunePrepared, thinCheckpointChunk} from '../../src/build/prepared-reuse.mjs';
+import {buildFlowGraph,NetworkSimulation} from '../../src/simulation/traffic-flow.js';
+import {packCheckpoints,unpackCheckpoint} from '../../src/data/prepared-data.js';
+
+test('thinning stored minutes preserves exact Float64 states and exact replay between checkpoints',()=>{
+  const graph=buildFlowGraph([{id:'road',fromNode:0,toNode:1,length:500,lanes:3,kind:'motorway',road:'A5'}]);
+  const demand={sources:graph.sources.map(cell=>({cell,share:1,hours:Array.from({length:24},()=>({vehicles:1234,heavyShare:.25}))}))};
+  const sim=new NetworkSimulation(graph,demand),frames=[];
+  for(let minute=0;minute<60;minute++){sim.advanceTo(minute*60);frames.push(sim.checkpoint());}
+  const bytes=packCheckpoints(frames,graph.cells.length,graph.sources.length,0);
+  const thin=thinCheckpointChunk(bytes,graph.cells.length,graph.sources.length,0,5);
+  assert.ok(thin.byteLength<bytes.byteLength/4);
+  for(let minute=0;minute<60;minute+=5)assert.deepEqual(unpackCheckpoint(thin,minute,graph.cells.length,graph.sources.length),frames[minute]);
+  const replay=new NetworkSimulation(graph,demand);replay.restore(unpackCheckpoint(thin,50,graph.cells.length,graph.sources.length));
+  replay.advanceTo(54*60);assert.deepEqual(replay.checkpoint(),frames[54]);
+  assert.throws(()=>thinCheckpointChunk(thin,graph.cells.length,graph.sources.length,0,1));
+});
 
 test('prepared trajectories require the same solver, graph and exact day demand',()=>{
   const data={version:2,graph:{cells:[{length:500}],sources:[0]},demands:{'bast:weekday':{sources:[{vehicles:1234}]}}};

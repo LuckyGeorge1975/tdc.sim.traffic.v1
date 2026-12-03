@@ -57,7 +57,7 @@ function remember(context, target) {
 }
 async function baselineAt(request, seconds) {
   if (!baseline || seconds >= 86400) return null;
-  const preset = request.heavyShare == null ? {scenario:baseline.scenarios[request.source+':'+request.day],intervalMinutes:1}
+  const preset = request.heavyShare == null ? {scenario:baseline.scenarios[request.source+':'+request.day],intervalMinutes:baseline.intervalMinutes ?? 1}
     : baseline.heavyScenarios?.[request.source+':'+request.day+':'+request.heavyShare];
   if (!preset?.scenario) return null;
   const minute = Math.floor(seconds/60/preset.intervalMinutes)*preset.intervalMinutes, hour = Math.floor(minute/60);
