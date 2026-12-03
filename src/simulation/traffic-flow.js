@@ -380,7 +380,12 @@ export class NetworkSimulation {
       const limit = (i === closedCell ? closedCap : this.capacities[i])*dt;
       this.sending[i] = Math.min(this.n[i]*this.vOverLength[i]*dt, limit);
       const storage = i === closedCell ? this.availableStorage(i) : this.storage[i];
-      this.receiving[i] = Math.min(Math.max(0, storage-this.n[i])*this.wOverLength[i]*dt, limit);
+      // With late/zipper merging, the approach remains full-width up to the partial narrowing.
+      // A full closure still blocks entry; early merging narrows the approach itself.
+      const open = i === closedCell ? this.openLanes(i) : 0;
+      const fullApproach = i === closedCell && open > 0 && open < graph.cells[i].lanes && restriction.strategy !== 'early';
+      const inputLimit = fullApproach ? this.capacities[i]*dt : limit;
+      this.receiving[i] = Math.min(Math.max(0, storage-this.n[i])*this.wOverLength[i]*dt, inputLimit);
     }
     for (let p = 0; p < this.pairs.length; p += 2) {
       const from = this.pairs[p], to = this.pairs[p+1];

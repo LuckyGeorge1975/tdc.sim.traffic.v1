@@ -8,6 +8,7 @@ import {MergeView} from '../visualization/merge-view.js';
 const $ = id => document.getElementById(id);
 const nf = new Intl.NumberFormat('de-DE', {maximumFractionDigits: 0});
 const decimal = new Intl.NumberFormat('de-DE', {maximumFractionDigits: 1});
+const animationFormat = new Intl.NumberFormat('de-DE', {maximumFractionDigits: 2});
 const format = value => value === null || value === undefined ? '—' : nf.format(value);
 const canvas = $('map');
 let net = [], stations = [], directions = new Map(), bast = null, networkStamp = '', loadingError = '';
@@ -321,6 +322,11 @@ $('reset-heavy').addEventListener('click', () => { heavyShareOverride = null; re
 $('visualize').addEventListener('click', () => { $('merge-dialog').showModal(); updateSectionView(); mergeView.start(); });
 $('close-merge').addEventListener('click', () => $('merge-dialog').close());
 $('merge-dialog').addEventListener('close', () => mergeView.stop());
+$('animation-speed').addEventListener('input', () => {
+  const rate = +$('animation-speed').value; mergeView.setPlaybackRate(rate);
+  $('animation-speed-label').textContent = animationFormat.format(rate)+'×';
+  $('animation-speed').setAttribute('aria-valuetext', animationFormat.format(rate)+'-fache Animationsgeschwindigkeit');
+});
 $('merge-dialog').addEventListener('click', event => {
   const rect = $('merge-dialog').getBoundingClientRect();
   if (event.target === $('merge-dialog') && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) $('merge-dialog').close();

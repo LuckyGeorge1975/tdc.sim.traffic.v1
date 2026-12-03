@@ -109,6 +109,7 @@
   <div class="merge-heading"><div><h2 id="merge-title">Abschnittssimulation</h2><p id="merge-section-name"></p></div><button id="close-merge" type="button">Schließen</button></div>
   <p id="merge-status" role="status"></p>
   <canvas id="merge-canvas" width="1000" height="380" aria-label="Animierte schematische Spurbelegung und Einfädelvorgänge; LKW werden von rechts nach links verteilt."></canvas>
+  <div class="animation-controls"><label for="animation-speed">Animationsgeschwindigkeit</label><input id="animation-speed" type="range" min="0.25" max="4" step="0.25" value="1"><output id="animation-speed-label" for="animation-speed">1×</output></div>
   <div class="merge-legend"><span><i class="dot free"></i>PKW</span><span><i class="dot truck"></i>LKW</span><span><i class="dot jam"></i>gesperrt</span></div>
   <div id="lane-mix" class="lane-mix" role="list" aria-label="Fahrzeugmix je Zufahrtsspur"></div>
   <div class="section-metrics"><article>Fahrzeuge im Abschnitt<strong id="section-vehicles">—</strong></article><article>Wartende Fahrzeuge<strong id="section-queue">—</strong></article><article>Abfluss/h · letzte Minute<strong id="section-flow">—</strong></article><article>Geschwindigkeit (geschätzt)<strong id="section-speed">—</strong></article></div>

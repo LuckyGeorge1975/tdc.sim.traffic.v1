@@ -2,7 +2,7 @@ import {laneComposition, MERGE_STRATEGIES, chooseMergeOrigin} from '../simulatio
 
 export class MergeView {
   constructor(canvas) {
-    this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.running = false; this.frame = null;
+    this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.running = false; this.frame = null; this.playbackRate = 1;
     this.observer = new ResizeObserver(() => this.draw()); this.observer.observe(canvas);
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   }
@@ -49,13 +49,17 @@ export class MergeView {
     const tick = now => {
       if (!this.running) return;
       const dt = this.last == null ? 0 : Math.min(.05, (now-this.last)/1000); this.last = now;
-      if (!this.reducedMotion) this.step(dt);
+      if (!this.reducedMotion) {
+        let remaining = dt*this.playbackRate;
+        while (remaining > 1e-8) { const step = Math.min(.05, remaining); this.step(step); remaining -= step; }
+      }
       this.draw();
       if (!this.reducedMotion) this.frame = requestAnimationFrame(tick);
     };
     this.frame = requestAnimationFrame(tick);
   }
   stop() { this.running = false; cancelAnimationFrame(this.frame); this.frame = null; }
+  setPlaybackRate(rate) { if (Number.isFinite(rate)) this.playbackRate = Math.max(.25, Math.min(4, rate)); }
   step(dt) {
     const d = this.data;
     if (!d || !dt) return;

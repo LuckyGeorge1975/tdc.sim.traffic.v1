@@ -46,6 +46,11 @@ test('early merging leaves less approach storage but does not award a strategy c
     assert.equal(sim.availableStorage(1, 1300), graph.cells[1].storage);
     sim.advanceTo(1800); conserved(sim);
   }
+  const active = ['early', 'zipper'].map(strategy => {
+    const sim = new NetworkSimulation(graph, input, {restriction: {cell: 1, open: 1, start: 300, end: 1200, strategy}});
+    return sim.advanceTo(900);
+  });
+  assert.ok(active[1].queue[1] > active[0].queue[1]+10, 'full-width approach must actually store the late/zipper queue');
 });
 
 function conserved(sim) {
