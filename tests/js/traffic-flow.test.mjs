@@ -49,11 +49,11 @@ test('optional approach width is independent of outlet count and expires with th
   for (const strategy of ['early', 'late', 'zipper']) {
     const sim = new NetworkSimulation(graph, input, {restriction: {cell: 1, open: 3, approach: 4, strategy, start: 300, end: 1200}});
     approximately(sim.capacity(1, 500), road.capacity);
-    approximately(sim.availableStorage(1, 500), road.storage*(strategy === 'early' ? 1 : 4/3));
+    approximately(sim.availableStorage(1, 500), road.storage*4/3);
     assert.equal(sim.approachLanes(1, 299), 3); assert.equal(sim.approachLanes(1, 300), 4);
     assert.equal(sim.approachLanes(1, 1200), 3);
     sim.advanceTo(300); sim.step();
-    approximately(sim.receiving[1], road.capacity*graph.step*(strategy === 'early' ? 1 : 4/3));
+    approximately(sim.receiving[1], road.capacity*graph.step*4/3);
     const result = sim.advanceTo(1800);
     approximately(result.totals.balanceError, 0, 1e-5);
     approximately(result.totals.pceBalanceError, 0, 1e-5);
@@ -86,23 +86,13 @@ test('a section cannot offer an optional lane beyond its narrowest maximum cross
   assert.equal(graph.cells[0].optionalLanes, 0);
 });
 
-test('early merging leaves less approach storage but does not award a strategy capacity bonus', () => {
-  const graph = buildFlowGraph(chain().map(s => ({...s, lanes: 2, maxLanes: 2}))), input = demand(graph, 3000, .25);
-  const runs = ['early', 'late', 'zipper'].map(strategy => new NetworkSimulation(graph, input,
-    {restriction: {cell: 1, open: 1, start: 300, end: 1200, strategy}}));
-  assert.equal(runs[0].availableStorage(1, 600), graph.cells[1].storage/2);
-  assert.equal(runs[1].availableStorage(1, 600), graph.cells[1].storage);
-  assert.equal(runs[2].availableStorage(1, 600), graph.cells[1].storage);
-  for (const sim of runs) {
-    assert.equal(sim.capacity(1, 600), graph.cells[1].capacity/2);
-    assert.equal(sim.availableStorage(1, 1300), graph.cells[1].storage);
-    sim.advanceTo(1800); conserved(sim);
-  }
-  const active = ['early', 'zipper'].map(strategy => {
-    const sim = new NetworkSimulation(graph, input, {restriction: {cell: 1, open: 1, start: 300, end: 1200, strategy}});
-    return sim.advanceTo(900);
-  });
-  assert.ok(active[1].queue[1] > active[0].queue[1]+10, 'full-width approach must actually store the late/zipper queue');
+test('mixed early merging retains the approach and its braking loss affects congested network flow',()=>{
+  const graph=buildFlowGraph(chain(6).map(s=>({...s,lanes:2}))),input=demand(graph,3000,.25);
+  const runs=Object.fromEntries(['early','late','zipper'].map(strategy=>{const sim=new NetworkSimulation(graph,input,{restriction:{cell:3,open:1,start:300,end:2400,strategy}});const result=sim.advanceTo(1800);conserved(sim);return[strategy,{sim,result}];}));
+  for(const {sim} of Object.values(runs))assert.equal(sim.availableStorage(3,600),graph.cells[3].storage);
+  assert.ok(runs.early.result.flow[3]<runs.zipper.result.flow[3]);
+  assert.ok(runs.late.result.flow[3]<runs.early.result.flow[3]);
+  assert.ok(runs.early.result.totals.waiting>runs.zipper.result.totals.waiting);
 });
 
 function conserved(sim) {

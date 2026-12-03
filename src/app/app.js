@@ -24,12 +24,12 @@ let sections = new Map();
 const selectedDays = new Set([0, 1, 2, 3, 4]);
 let laneCell = null;
 let mergeStrategy = 'zipper', heavyShareOverride = null, latestSnapshot = null;
-const mergeView = new MergeView($('merge-canvas'),({active,completed,running,reducedMotion,flow}) => {
+const mergeView = new MergeView($('merge-canvas'),({active,completed,braking,running,reducedMotion,flow}) => {
   const toggle = $('toggle-animation'); toggle.textContent = running ? 'Pause' : 'Start';
   toggle.setAttribute('aria-label',running ? 'Animation pausieren' : 'Animation starten');
   const text = reducedMotion ? 'Reduzierte Bewegung: Animation pausiert. Mit „Start“ abspielen.'
     : !running ? 'Animation pausiert.' : flow <= 0 ? 'Animation: kein Abfluss am gewählten Zeitpunkt; kein Einfädeln freigegeben.'
-    : `Animation: ${active} ${active === 1 ? 'Einfädelvorgang' : 'Einfädelvorgänge'} aktiv · ${completed} Spurwechsel abgeschlossen. Einfädelnde Fahrzeuge sind gelb.`;
+    : `Animation: ${braking} ${braking === 1 ? 'Fahrzeug bremst' : 'Fahrzeuge bremsen'} · ${active} ${active === 1 ? 'Einfädelvorgang' : 'Einfädelvorgänge'} aktiv · ${completed} Spurwechsel abgeschlossen.`;
   if ($('merge-activity').textContent !== text) $('merge-activity').textContent = text;
 });
 const clock = seconds => String(Math.floor(seconds/3600)).padStart(2, '0')+':'+String(Math.floor(seconds/60)%60).padStart(2, '0');
@@ -240,7 +240,7 @@ function readRestriction() {
   const capacityDrop = +$('capacity-drop').value/100, capacityPerLane = +$('lane-capacity').value;
   if (!(lengthMeters > 0 && lengthMeters <= 50000) || !(earlyZoneMeters >= 0 && earlyZoneMeters <= 10000)
     || !(capacityDrop >= 0 && capacityDrop <= .3) || !(capacityPerLane === 0 || capacityPerLane >= 500 && capacityPerLane <= 2500)) throw Error('Ungültige Strecken- oder Kapazitätsparameter.');
-  const restriction = {cell,open,approach,side,start,end,strategy:mergeStrategy,mergeDelay:+$('merge-delay').value,lengthMeters,earlyZoneMeters,speedKmh,capacityDrop,capacityPerLane};
+  const restriction = {cell,open,approach,side,start,end,strategy:mergeStrategy,mergeDelay:mergeStrategy === 'early' ? 1 : +$('merge-delay').value,lengthMeters,earlyZoneMeters,speedKmh,capacityDrop,capacityPerLane};
   const plan = restrictionPlan(graph,restriction);
   $('restriction-extent').textContent = `Erfasste Baustelle: ${format(plan.workLength)} m · Früh-Zone davor: ${format(plan.earlyLength)} m. `
     + 'Auf Rechenabschnitte gerundet; folgt nur der eindeutigen Autobahnfortsetzung.'
@@ -281,9 +281,9 @@ function updateScenarioControls() {
   $('merge-delay-field').hidden = mergeStrategy !== 'late';
   $('merge-delay').disabled = !enabled || mergeStrategy !== 'late';
   $('merge-delay-label').textContent = animationFormat.format(+$('merge-delay').value)+' s';
-  $('strategy-description').textContent = mergeStrategy === 'late' ? 'Am Spurende abbremsen und in eine Lücke anfahren.'
+  $('strategy-description').textContent = mergeStrategy === 'late' ? 'Spät und kräftig auf die Geschwindigkeit der Zielspur bremsen.'
     : mergeStrategy === 'zipper' ? 'Geschwindigkeiten vorher abstimmen und abwechselnd einfädeln.'
-    : 'Vor der Engstelle auf die verbleibenden Spuren wechseln.';
+    : 'Jedes fünfte Fahrzeug fädelt früh ein; die übrigen nutzen Reißverschluss am Spurende.';
   $('heavy-share').disabled = !enabled; $('visualize').disabled = !enabled;
   const percentage = Math.round(currentHeavyShare(cell)*100);
   $('heavy-share').value = String(percentage);
@@ -294,6 +294,7 @@ function updateScenarioControls() {
 
 function updateSectionView() {
   const dialog = $('merge-dialog'); if (!dialog.open) return;
+  $('merge-title').textContent = MERGE_STRATEGIES[mergeStrategy].label;
   const cell = graph?.cells[closureCells.get($('bottleneck').value)];
   if (!cell) { dialog.close(); return; }
   const state = snapshot ?? latestSnapshot;

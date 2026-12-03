@@ -9,7 +9,7 @@ const yieldTask = () => new Promise(resolve => setTimeout(resolve,0));
 const bytesOf = state => Object.values(state).reduce((sum,value) => sum+(ArrayBuffer.isView(value) ? value.byteLength : 8),0);
 function normalized(request) {
   const restriction = request.restriction ? {...request.restriction} : null;
-  if (restriction && restriction.strategy !== 'late') { restriction.mergeDelay = 0; restriction.side = 'left'; }
+  if (restriction && restriction.strategy === 'zipper') { restriction.mergeDelay = 0; restriction.side = 'left'; }
   if (restriction && restriction.strategy !== 'early') restriction.earlyZoneMeters = 0;
   if (request.source != null && request.source !== 'bast') throw Error('Nur BASt-Verkehrsdaten werden unterstützt.');
   return {...request,source:'bast',restriction};
@@ -128,7 +128,7 @@ async function band(request, token) {
   const rows = [], total = 15; let completed = 0;
   for (const strategy of ['zipper','early','late']) {
     const values = [];
-    for (const capacityDrop of [0,.08,.15]) for (const mergeDelay of strategy === 'late' ? [0,1,2] : [0]) {
+    for (const capacityDrop of [0,.08,.15]) for (const mergeDelay of strategy === 'late' ? [0,1,2] : strategy === 'early' ? [1] : [0]) {
       const result = await average({...request,quiet:true,restriction:{...request.restriction,strategy,capacityDrop,mergeDelay}},token);
       if (!result) return null;
       const s = result.snapshot;

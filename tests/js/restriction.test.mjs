@@ -27,8 +27,9 @@ test('all strategies can lose capacity when congestion is upstream of the early 
   for(const sim of runs){sim.advanceTo(1800);assert.ok(sim.restrictionPressure()>.99);
     assert.ok(Math.abs(sim.capacity(6)/sim.nominalCapacity(6)-.92)<1e-9);
     assert.ok(Math.abs(sim.snapshot().totals.balanceError)<1e-6);}
-  assert.ok(runs[0].n[3]>runs[0].n[6]);
-  assert.equal(runs[0].availableStorage(4),graph.cells[4].storage*.75);
+  runs[0].n.fill(0);runs[0].n[3]=graph.cells[3].capacity/graph.cells[3].speed*graph.cells[3].length*2;
+  assert.equal(runs[0].restrictionPressure(),1,'a queue outside the early zone activates the common drop');
+  assert.equal(runs[0].availableStorage(4),graph.cells[4].storage);
   assert.equal(runs[0].availableStorage(4,2500),graph.cells[4].storage);
 });
 

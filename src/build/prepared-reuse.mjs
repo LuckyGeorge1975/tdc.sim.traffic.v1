@@ -13,11 +13,15 @@ export function thinCheckpointChunk(buffer, cells, sources, startMinute, interva
 }
 // v0.9.0 predates engineId. Its published recipe pins this exact solver/format.
 const legacyEngines = {'50c5a1b6b8365b5f6028':'df7fdbec18dce7a510ef69ddf610d0fc0e93f5038dc2860d086a8a41cc3e097d'};
+// v0.11 changes guarded restriction branches only. Unrestricted Float64 replay
+// is pinned by a regression checksum; this exact source pair can reuse base days.
+const equivalentBaseEngines = {'7374b1124066edd328083f46e68111484c0f2fedf5728009e527f8e009cd946d':['df7fdbec18dce7a510ef69ddf610d0fc0e93f5038dc2860d086a8a41cc3e097d','b36f7a4f500a6160ed1352143141344b410e585062637c65d182f3c6a293836c']};
 
 export function compatiblePreparation(previous, next, engineId, key) {
   const {manifest, data} = previous || {};
+  const previousEngine = manifest?.engineId ?? legacyEngines[manifest?.id];
   return !!(manifest && data && manifest.version === next.version && data.version === next.version
-    && (manifest.engineId ?? legacyEngines[manifest.id]) === engineId
+    && previousEngine != null && (previousEngine === engineId || equivalentBaseEngines[engineId]?.includes(previousEngine))
     && data.demands[key] && next.demands[key]
     && serialize(data.graph) === serialize(next.graph)
     && serialize(data.demands[key]) === serialize(next.demands[key]));

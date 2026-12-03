@@ -30,7 +30,8 @@ export function mergeStages(layout, strategy = 'zipper') {
     const continuing = closing+(layout.side === 'left' ? 1 : -1);
     const closure = .86-(count-1-index)*.60/count;
     return {index, closing, continuing, closure,
-      gate: closure-(strategy === 'early' ? .64 : .14)/count,
-      end: closure-(strategy === 'early' ? .43 : 0)/count};
+      gate: closure-.14/count,end:closure,
+      earlyGate: Math.max(closure-.64/count,index ? (.86-(count-index)*.60/count)+.04 : .04),
+      earlyEnd: Math.max(closure-.43/count,index ? (.86-(count-index)*.60/count)+.1 : .1)};
   });
 }

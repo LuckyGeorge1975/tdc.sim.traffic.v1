@@ -3,6 +3,7 @@ export const MERGE_STRATEGIES = {
   zipper: {label: 'Reißverschluss'},
   early: {label: 'Frühes Einfädeln'},
 };
+export const EARLY_SHARE = .2;
 
 // Shares assume the same vehicle count per approach lane, ordered left to right.
 export function laneComposition(lanes, heavyShare) {
@@ -17,7 +18,7 @@ export function laneComposition(lanes, heavyShare) {
 export function chooseMergeOrigin(strategy, candidates, {continuing, last = -1, burst = 0, born}) {
   if (!MERGE_STRATEGIES[strategy]) throw Error('Ungültiges Einfädelverfahren.');
   if (!candidates.length) return null;
-  if (strategy === 'zipper') return candidates.find(i => i > last) ?? candidates[0];
+  if (strategy === 'zipper' || strategy === 'early') return candidates.find(i => i > last) ?? candidates[0];
   if (strategy === 'late' && candidates.includes(continuing)) {
     if (burst < 3 || candidates.length === 1) return continuing;
     candidates = candidates.filter(i => i !== continuing);

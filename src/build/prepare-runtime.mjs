@@ -22,7 +22,7 @@ for (const path of ['src/build/preparation-config.js','src/data/prepared-data.js
   engineHash.update(path).update(contents[inputs.indexOf(path)]);
 const engineId = engineHash.digest('hex');
 const scenarioHash = createHash('sha256').update(id);
-for (const path of ['src/simulation/restriction.js','src/simulation/traffic-runtime.js','src/data/scenario-cache.js','src/simulation/day-selection.js']) scenarioHash.update(await readFile(new URL(path,root)));
+for (const path of ['src/simulation/restriction.js','src/simulation/merging.js','src/simulation/traffic-runtime.js','src/data/scenario-cache.js','src/simulation/day-selection.js']) scenarioHash.update(await readFile(new URL(path,root)));
 const scenarioId = scenarioHash.digest('hex').slice(0,20);
 const metadataId = createHash('sha256').update(id).update(await readFile(new URL('src/map/map-interaction.js',root)))
   .update(await readFile(new URL('src/build/storage-config.js',root))).digest('hex').slice(0,12);

@@ -1,6 +1,6 @@
 // Conservative network cell-transmission model (triangular fundamental diagram).
 // Units: metres, seconds, passenger-car equivalents (PCE); heavy vehicles use 2 PCE.
-import {restrictionPlan, mergeDischarge} from './restriction.js';
+import {restrictionPlan, mergeDischarge, mergeLossDelay} from './restriction.js';
 export {mergeDischarge} from './restriction.js';
 const EPS = 1e-10;
 const normalizedRoad = road => road.replace(/\s/g, '');
@@ -384,12 +384,13 @@ export class NetworkSimulation {
     const nominal = this.nominalCapacity(cell, time), restriction = this.restriction;
     if (!this.isRestricted(cell, time)) return nominal;
     const pressure = this.restrictionPressure(time), reduced = nominal*(1-(restriction.capacityDrop ?? 0)*pressure);
-    if (restriction.strategy !== 'late' || restriction.cell !== cell) return reduced;
+    const delay = mergeLossDelay(restriction);
+    if (!delay || restriction.cell !== cell) return reduced;
     const road = this.graph.cells[cell], vehicles = this.n[cell]-this.heavy[cell];
     return mergeDischarge({nominal: reduced, approach: this.approachLanes(cell, time), open: this.openLanes(cell, time),
       occupancy: this.n[cell], critical: nominal/road.speed*road.length,
       heavyShare: vehicles > EPS ? this.heavy[cell]/vehicles : 0,
-      side: restriction.side ?? 'left', delay: restriction.mergeDelay ?? 1, pressure});
+      side: restriction.side ?? 'left', delay, pressure});
   }
 
   isRestricted(cell, time = this.time) { return this.affected[cell] && time >= this.restriction.start && time < this.restriction.end; }
@@ -424,8 +425,8 @@ export class NetworkSimulation {
     const road = this.graph.cells[cell], open = this.openLanes(cell, time);
     const approach = this.approachLanes(cell, time);
     const config = this.isRestricted(cell,time) ? this.configurations.get(cell) : null;
-    const early = config && (config.early || !config.entry || this.restriction.strategy === 'early');
-    const factor = (early && open > 0 && open < approach ? open : approach)/road.lanes;
+    const narrowed = config && (config.early || !config.entry);
+    const factor = (narrowed && open > 0 && open < approach ? open : approach)/road.lanes;
     return road.storage*factor;
   }
 
@@ -446,11 +447,11 @@ export class NetworkSimulation {
       const limit = cap*dt;
       this.sending[i] = Math.min(this.n[i]*(changed ? this.restrictedSpeeds[i]/graph.cells[i].length : this.vOverLength[i])*dt, limit);
       const storage = changed ? this.availableStorage(i) : this.storage[i];
-      // With late/zipper merging, the approach remains full-width up to the partial narrowing.
-      // A full closure still blocks entry; early merging narrows the approach itself.
+      // The approach remains full-width; mixed early merging only moves 20% ahead.
+      // A full closure still blocks entry.
       const open = i === closedCell ? this.openLanes(i) : 0;
       const approach = i === closedCell ? this.approachLanes(i) : graph.cells[i].lanes;
-      const fullApproach = i === closedCell && open > 0 && open < approach && restriction.strategy !== 'early';
+      const fullApproach = i === closedCell && open > 0 && open < approach;
       const inputLimit = fullApproach ? this.capacities[i]*approach/graph.cells[i].lanes*dt : limit;
       this.receiving[i] = Math.min(Math.max(0, storage-this.n[i])*this.wOverLength[i]*dt, inputLimit);
     }

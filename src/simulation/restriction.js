@@ -1,3 +1,4 @@
+import {EARLY_SHARE} from './merging.js';
 // Follow only an unambiguous continuation of the same motorway. Ramps stay open.
 function continuation(graph, id, reverse) {
   const road = graph.cells[id];
@@ -24,7 +25,7 @@ export function restrictionPlan(graph, restriction) {
     id = continuation(graph, r.cell, true);
     while (id != null && !seen.has(id) && earlyLength < (r.earlyZoneMeters ?? 0)) {
       seen.add(id); const road = graph.cells[id];
-      entries.set(id, {id, open: Math.min(selectedOpen, road.lanes), approach: road.lanes, early: true, entry: false});
+      entries.set(id, {id, open: road.lanes, approach: road.lanes, early: true, entry: false});
       earlyLength += road.length; front = id; id = continuation(graph, id, true);
     }
   }
@@ -33,6 +34,9 @@ export function restrictionPlan(graph, restriction) {
     workLength, earlyLength, workTruncated: workLength < length,
     earlyTruncated: r.strategy === 'early' && selectedOpen > 0 && earlyLength < (r.earlyZoneMeters ?? 0)};
 }
+
+export const mergeLossDelay = restriction => restriction.strategy === 'early' ? EARLY_SHARE*(restriction.mergeDelay ?? 1)
+  : restriction.strategy === 'late' ? restriction.mergeDelay ?? 1 : 0;
 
 // Independent serial service stages: bottleneck flow is the minimum stage flow.
 // This remains an aggregate scenario assumption, not a lane-level calibration.

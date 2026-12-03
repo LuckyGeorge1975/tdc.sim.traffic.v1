@@ -7,6 +7,16 @@ import {pathToFileURL} from 'node:url';
 import {compatiblePreparation, prunePrepared, thinCheckpointChunk} from '../../src/build/prepared-reuse.mjs';
 import {buildFlowGraph,NetworkSimulation} from '../../src/simulation/traffic-flow.js';
 import {packCheckpoints,unpackCheckpoint} from '../../src/data/prepared-data.js';
+import {createHash} from 'node:crypto';
+
+test('new restriction rules leave the established unrestricted Float64 trajectory unchanged',()=>{
+  const graph=buildFlowGraph(Array.from({length:12},(_,i)=>({id:String(i),fromNode:i,toNode:i+1,length:500,lanes:3,kind:'motorway',road:'A5'})));
+  const demand={sources:graph.sources.map(cell=>({cell,share:1,hours:Array.from({length:24},(_,h)=>({vehicles:2000+100*h,heavyShare:.25}))}))};
+  const sim=new NetworkSimulation(graph,demand),frames=[];
+  for(const time of [0,900,1800,3600]){sim.advanceTo(time);frames.push(sim.checkpoint());}
+  assert.equal(createHash('sha256').update(new Uint8Array(packCheckpoints(frames,graph.cells.length,graph.sources.length,0))).digest('hex'),
+    '83dd4bdf6118b1feec06608222c571a566673d9a50a1ada5ea80607a50b46cb8');
+});
 
 test('thinning stored minutes preserves exact Float64 states and exact replay between checkpoints',()=>{
   const graph=buildFlowGraph([{id:'road',fromNode:0,toNode:1,length:500,lanes:3,kind:'motorway',road:'A5'}]);
