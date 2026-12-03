@@ -3,6 +3,7 @@ import {cellAtFraction} from '../map/map-interaction.js';
 import {fetchGzip, PREPARED_VERSION} from '../data/prepared-data.js';
 import {dayWeights, dayLabel, meanObservation, laneChoices} from '../simulation/day-selection.js';
 import {MERGE_STRATEGIES, laneComposition} from '../simulation/merging.js';
+import {trafficLayout} from '../simulation/traffic-layout.js';
 import {MergeView} from '../visualization/merge-view.js';
 
 const $ = id => document.getElementById(id);
@@ -203,6 +204,8 @@ function syncLaneChoices() {
   if (!cell) { laneCell = null; $('open-lanes').replaceChildren(); delete $('open-lanes').dataset.value; $('lane-note').textContent = 'Zuerst einen Autobahnabschnitt auswählen.'; return; }
   if (laneCell === id) return;
   laneCell = id;
+  $('shoulder-enabled').checked = false;
+  if ((cell.maxLanes ?? cell.lanes) === cell.lanes) $('traffic-layout').value = 'workzone';
   $('open-lanes').replaceChildren(...laneChoices(cell).map(({open, label}) => {
     const button = document.createElement('button'); button.type = 'button'; button.textContent = String(open);
     button.dataset.open = String(open); button.dataset.optional = String(open > cell.lanes);
@@ -212,6 +215,12 @@ function syncLaneChoices() {
   $('open-lanes').dataset.value = String(cell.lanes);
   $('lane-note').textContent = `${cell.lanes} regulär${cell.optionalLanes ? ' + '+cell.optionalLanes+' optional' : ''} in dieser Richtung.`
     + (cell.assumedLanes ? ' Reguläre Zahl mangels OSM-Angabe angenommen.' : '');
+}
+
+function selectedLayout(cell) {
+  return trafficLayout({regular: cell.lanes, maximum: cell.maxLanes ?? cell.lanes,
+    open: Number($('open-lanes').dataset.value), kind: $('traffic-layout').value,
+    side: $('closure-side').value, shift: $('road-shift').value, shoulderEnabled: $('shoulder-enabled').checked});
 }
 
 function readRestriction() {
@@ -224,9 +233,8 @@ function readRestriction() {
   const toSeconds = value => { const [h, m] = value.split(':').map(Number); return h*3600+m*60; };
   const start = toSeconds($('closure-start').value), end = toSeconds($('closure-end').value);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw Error('Das Sperrende muss nach dem Sperrbeginn liegen.');
-  const open = Number($('open-lanes').dataset.value), maximum = graph.cells[cell].maxLanes ?? graph.cells[cell].lanes;
-  if (!Number.isInteger(open) || open < 0 || open > maximum) throw Error('Ungültige Zahl offener Fahrstreifen.');
-  return open === graph.cells[cell].lanes ? null : {cell, open, start, end, strategy: mergeStrategy};
+  const {open, approach, regular} = selectedLayout(graph.cells[cell]);
+  return open === regular && approach === regular ? null : {cell, open, approach, start, end, strategy: mergeStrategy};
 }
 
 function currentHeavyShare(cell) {
@@ -237,6 +245,26 @@ function currentHeavyShare(cell) {
 
 function updateScenarioControls() {
   const cell = graph?.cells[closureCells.get($('bottleneck').value)], enabled = Boolean(cell);
+  const optional = enabled && (cell.maxLanes ?? cell.lanes) > cell.lanes;
+  const shoulderEnd = enabled && $('traffic-layout').value === 'shoulder-end';
+  $('traffic-layout').disabled = !enabled;
+  $('traffic-layout').querySelector('[value="shoulder-end"]').disabled = !optional;
+  $('shoulder-control').hidden = !optional;
+  $('shoulder-enabled').disabled = !optional || shoulderEnd;
+  $('closure-side').disabled = !enabled || shoulderEnd;
+  $('road-shift').disabled = !enabled;
+  if (shoulderEnd) {
+    $('shoulder-enabled').checked = true; $('closure-side').value = 'right';
+    $('open-lanes').dataset.value = String(cell.lanes);
+  }
+  if (enabled) $('lane-note').textContent = shoulderEnd
+    ? `${cell.maxLanes} → ${cell.lanes} Fahrstreifen · optionaler rechter Streifen endet.`
+    : `${cell.lanes} regulär${optional ? ' + '+cell.optionalLanes+' optional' : ''} in dieser Richtung.`
+      + (cell.assumedLanes ? ' Reguläre Zahl mangels OSM-Angabe angenommen.' : '');
+  for (const button of $('open-lanes').querySelectorAll('button')) {
+    button.disabled = !enabled || shoulderEnd;
+    button.setAttribute('aria-pressed', String(button.dataset.open === $('open-lanes').dataset.value));
+  }
   for (const button of $('merge-strategies').querySelectorAll('button')) button.disabled = !enabled;
   $('heavy-share').disabled = !enabled; $('visualize').disabled = !enabled;
   const percentage = Math.round(currentHeavyShare(cell)*100);
@@ -251,7 +279,10 @@ function updateSectionView() {
   const cell = graph?.cells[closureCells.get($('bottleneck').value)];
   if (!cell) { dialog.close(); return; }
   const time = snapshot?.time ?? +$('time').value*60;
-  const open = activeRestriction && time >= activeRestriction.start && time < activeRestriction.end ? activeRestriction.open : cell.lanes;
+  const seconds = id => { const [h, m] = $(id).value.split(':').map(Number); return h*3600+m*60; };
+  const inPeriod = time >= seconds('closure-start') && time < seconds('closure-end');
+  const layout = inPeriod ? selectedLayout(cell) : trafficLayout({regular: cell.lanes, maximum: cell.maxLanes ?? cell.lanes});
+  const {open, approach, maximum} = layout;
   const vehicles = snapshot ? Math.max(0, snapshot.contents[cell.id]-snapshot.heavy[cell.id]) : null;
   const flow = snapshot?.flow[cell.id] ?? null;
   const speed = vehicles > 1e-8 ? Math.min(cell.speed, cell.length*flow/vehicles/3600) : null;
@@ -262,7 +293,12 @@ function updateSectionView() {
   $('section-vehicles').textContent = format(vehicles); $('section-flow').textContent = format(flow);
   $('section-queue').textContent = format(snapshot?.queue[cell.id]);
   $('section-speed').textContent = speed == null ? '—' : decimal.format(speed*3.6)+' km/h';
-  const maximum = cell.maxLanes ?? cell.lanes, approach = Math.max(cell.lanes, open), mix = laneComposition(approach, currentHeavyShare(cell));
+  $('merge-layout-description').textContent = !inPeriod ? 'Außerhalb des Szenariozeitraums · reguläre Verkehrsführung.'
+    : `${layout.kind === 'shoulder-end' ? 'Ende der Zusatzstreifenfreigabe' : 'Baustelle'} · ${approach} → ${open} Fahrstreifen`
+      + (open === 0 ? ' · Vollsperrung' : open < approach ? ` · Einzug von ${layout.side === 'left' ? 'links' : 'rechts'}` : '')
+      + (open > 0 && approach-open > 1 ? ` · ${approach-open} versetzte Einzüge` : '')
+      + (layout.shift === 'none' ? '' : ` · Fahrbahn nach ${layout.shift === 'left' ? 'links' : 'rechts'} verschwenkt`);
+  const mix = laneComposition(approach, currentHeavyShare(cell));
   $('lane-mix').replaceChildren(...Array.from({length: maximum}, (_, index) => {
     const item = document.createElement('div'); item.setAttribute('role', 'listitem');
     item.textContent = mix[index] ? `Spur ${maximum-index}: ${Math.round(mix[index].cars*100)} % PKW · ${Math.round(mix[index].trucks*100)} % LKW`
@@ -270,7 +306,7 @@ function updateSectionView() {
     return item;
   }));
   mergeView.setData({id: cell.id, time, regular: cell.lanes, maximum: cell.maxLanes ?? cell.lanes,
-    open, strategy: mergeStrategy, heavyShare: currentHeavyShare(cell), length: cell.length,
+    ...layout, strategy: mergeStrategy, heavyShare: currentHeavyShare(cell), length: cell.length,
     freeSpeed: cell.speed, speed, vehicles, flow});
 }
 
@@ -298,11 +334,22 @@ for (const id of ['time', 'source', 'open-lanes', 'closure-start', 'closure-end'
 $('bottleneck').addEventListener('input', () => { focusSelectedSection(); requestSimulation(); });
 $('open-lanes').addEventListener('click', event => {
   const button = event.target.closest('button[data-open]');
-  if (!button || $('open-lanes').getAttribute('aria-disabled') === 'true' || button.dataset.open === $('open-lanes').dataset.value) return;
+  if (!button || button.disabled || $('open-lanes').getAttribute('aria-disabled') === 'true' || button.dataset.open === $('open-lanes').dataset.value) return;
   $('open-lanes').dataset.value = button.dataset.open;
+  const cell = graph.cells[laneCell];
+  if (Number(button.dataset.open) > cell.lanes) $('shoulder-enabled').checked = true;
   for (const item of $('open-lanes').querySelectorAll('button')) item.setAttribute('aria-pressed', String(item === button));
   $('open-lanes').dispatchEvent(new Event('input', {bubbles: true}));
 });
+$('traffic-layout').addEventListener('input', () => {
+  if ($('traffic-layout').value === 'workzone') $('closure-side').value = 'left';
+  requestSimulation();
+});
+$('shoulder-enabled').addEventListener('input', () => {
+  if (!$('shoulder-enabled').checked) $('open-lanes').dataset.value = String(Math.min(Number($('open-lanes').dataset.value), graph.cells[laneCell].lanes));
+  requestSimulation();
+});
+for (const id of ['closure-side', 'road-shift']) $(id).addEventListener('input', updateSectionView);
 for (const button of $('day-buttons').querySelectorAll('button')) button.addEventListener('click', () => {
   const day = Number(button.dataset.day);
   if (selectedDays.has(day)) { if (selectedDays.size === 1) return; selectedDays.delete(day); }

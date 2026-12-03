@@ -302,6 +302,10 @@ export class NetworkSimulation {
         ? !Number.isInteger(restriction.open) || restriction.open < 0 || restriction.open > (graph.cells[restriction.cell].maxLanes ?? graph.cells[restriction.cell].lanes)
         : !Number.isFinite(restriction.closed) || restriction.closed < 0)
       || (restriction.strategy !== undefined && !['early', 'late', 'zipper'].includes(restriction.strategy))
+      || (restriction.approach !== undefined && (!Number.isInteger(restriction.approach)
+        || restriction.approach < graph.cells[restriction.cell].lanes
+        || restriction.approach > (graph.cells[restriction.cell].maxLanes ?? graph.cells[restriction.cell].lanes)
+        || restriction.open > restriction.approach))
       || !Number.isFinite(restriction.start) || !Number.isFinite(restriction.end)
       || restriction.start < 0 || restriction.end <= restriction.start)) throw Error('Ungültige Engstelle.');
     this.graph = graph; this.demand = demand; this.restriction = restriction;
@@ -360,10 +364,17 @@ export class NetworkSimulation {
       ? restriction.open ?? Math.max(0, road.lanes-restriction.closed) : road.lanes;
   }
 
+  approachLanes(cell, time = this.time) {
+    const road = this.graph.cells[cell], restriction = this.restriction;
+    return restriction && restriction.cell === cell && time >= restriction.start && time < restriction.end
+      ? restriction.approach ?? Math.max(road.lanes, this.openLanes(cell, time)) : road.lanes;
+  }
+
   availableStorage(cell, time = this.time) {
     const road = this.graph.cells[cell], open = this.openLanes(cell, time);
+    const approach = this.approachLanes(cell, time);
     const early = this.restriction?.cell === cell && this.restriction.strategy === 'early';
-    const factor = early && open > 0 && open < road.lanes ? open/road.lanes : Math.max(1, open/road.lanes);
+    const factor = (early && open > 0 && open < approach ? open : approach)/road.lanes;
     return road.storage*factor;
   }
 
@@ -383,8 +394,9 @@ export class NetworkSimulation {
       // With late/zipper merging, the approach remains full-width up to the partial narrowing.
       // A full closure still blocks entry; early merging narrows the approach itself.
       const open = i === closedCell ? this.openLanes(i) : 0;
-      const fullApproach = i === closedCell && open > 0 && open < graph.cells[i].lanes && restriction.strategy !== 'early';
-      const inputLimit = fullApproach ? this.capacities[i]*dt : limit;
+      const approach = i === closedCell ? this.approachLanes(i) : graph.cells[i].lanes;
+      const fullApproach = i === closedCell && open > 0 && open < approach && restriction.strategy !== 'early';
+      const inputLimit = fullApproach ? this.capacities[i]*approach/graph.cells[i].lanes*dt : limit;
       this.receiving[i] = Math.min(Math.max(0, storage-this.n[i])*this.wOverLength[i]*dt, inputLimit);
     }
     for (let p = 0; p < this.pairs.length; p += 2) {

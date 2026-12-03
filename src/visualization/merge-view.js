@@ -1,4 +1,5 @@
-import {laneComposition, MERGE_STRATEGIES, chooseMergeOrigin} from '../simulation/merging.js';
+import {laneComposition, chooseMergeOrigin} from '../simulation/merging.js';
+import {roadwayOffset, mergeStages} from '../simulation/traffic-layout.js';
 
 export class MergeView {
   constructor(canvas) {
@@ -17,22 +18,21 @@ export class MergeView {
     if (!this.data) return;
     const d = this.data;
     this.clock = 0; this.last = null; this.length = Math.max(500, d.length);
-    this.approach = Math.max(d.regular, d.open);
+    this.approach = d.approach;
     this.mix = laneComposition(this.approach, d.heavyShare);
-    const policy = MERGE_STRATEGIES[d.strategy];
-    this.gate = this.length*(d.open > 0 && d.open < this.approach ? policy.start : .86);
-    this.mergeEnd = this.length*(d.open > 0 && d.open < this.approach ? policy.end : .86);
+    this.stages = mergeStages(d, d.strategy).map(stage => ({...stage, gate: stage.gate*this.length, end: stage.end*this.length}));
     this.queues = Array.from({length: this.approach}, () => []); this.moving = [];
     this.arrivals = Array(this.approach).fill(0); this.truckCounter = Array(this.approach).fill(0);
-    this.tokens = Array(d.open).fill(0); this.turn = Array(d.open).fill(-1); this.burst = Array(d.open).fill(0);
+    this.tokens = this.stages.map(() => 0); this.turn = this.stages.map(() => -1); this.burst = this.stages.map(() => 0);
     const stock = Math.min(150, Math.max(0, Math.round(d.vehicles || 0)));
     for (let lane = 0; lane < this.approach; lane++) {
       const count = Math.floor(stock/this.approach)+(lane < stock%this.approach ? 1 : 0);
-      let end = this.gate-2;
+      const gate = this.nextStage({passed: -1}, lane)?.gate ?? (d.open ? this.length : this.length*.86);
+      let end = gate-2;
       for (let k = 0; k < count; k++) {
         const vehicle = this.createVehicle(lane); vehicle.born = -count+k;
         vehicle.x = end-vehicle.length/2;
-        end = vehicle.x-vehicle.length/2-Math.max(3, this.gate/(count+1)-vehicle.length);
+        end = vehicle.x-vehicle.length/2-Math.max(3, gate/(count+1)-vehicle.length);
         this.queues[lane].push(vehicle);
       }
     }
@@ -41,7 +41,10 @@ export class MergeView {
     this.truckCounter[origin] += this.mix[origin].trucks;
     const truck = this.truckCounter[origin] >= 1-1e-9;
     if (truck) this.truckCounter[origin] -= 1;
-    return {origin, truck, length: truck ? 16.5 : 4.5, x: -20, v: 0, born: this.clock};
+    return {origin, passed: -1, truck, length: truck ? 16.5 : 4.5, x: -20, v: 0, born: this.clock};
+  }
+  nextStage(vehicle, lane) {
+    return this.stages.find(stage => stage.index > vehicle.passed && (stage.closing === lane || stage.continuing === lane));
   }
   start() {
     if (this.running) return;
@@ -71,36 +74,54 @@ export class MergeView {
       if (this.arrivals[lane] >= 1 && queue.length < 36 && (!queue.length || queue.at(-1).x > 5)) {
         this.arrivals[lane] -= 1; queue.push(this.createVehicle(lane));
       }
-      let end = this.gate-1;
+      queue.sort((a, b) => b.x-a.x);
+      let end = Infinity;
       for (const v of queue) {
-        const limit = end-v.length/2;
+        const stage = this.nextStage(v, lane), gate = stage?.gate ?? (d.open ? Infinity : this.length*.86);
+        const movingFront = this.moving.filter(other => (other.target === lane || other.from === lane) && other.x > v.x)
+          .reduce((nearest, other) => Math.min(nearest, other.x-other.length/2-3), Infinity);
+        const limit = Math.min(end, movingFront, gate-1)-v.length/2;
         v.v = Math.max(0, Math.min(desired, v.v+(v.truck ? .8 : 1.5)*dt, (limit-v.x)/dt));
         v.x += v.v*dt; end = v.x-v.length/2-3;
       }
     }
-    for (let lane = 0; lane < d.open; lane++) {
-      this.tokens[lane] = Math.min(3, this.tokens[lane]+rate*(1+d.heavyShare)*dt/d.open);
-      const origins = lane === d.open-1 ? Array.from({length: this.approach-lane}, (_, k) => lane+k) : [lane];
-      const candidates = origins.filter(i => this.queues[i][0] && this.queues[i][0].x+this.queues[i][0].length/2 >= this.gate-2);
+    for (const stage of this.stages) {
+      const {index, closing, continuing, gate} = stage;
+      this.tokens[index] = Math.min(3, this.tokens[index]+rate*(1+d.heavyShare)*(index+2)/this.approach*dt);
+      const waiting = new Map([closing, continuing].map(lane => [lane, this.queues[lane].find(v => this.nextStage(v, lane) === stage)]));
+      const candidates = [closing, continuing].sort((a,b) => a-b).filter(lane => {
+        const v = waiting.get(lane); return v && v.x+v.length/2 >= gate-2;
+      });
       if (!candidates.length) continue;
-      const origin = chooseMergeOrigin(d.strategy, candidates, {continuing: lane, last: this.turn[lane],
-        burst: this.burst[lane], born: i => this.queues[i][0].born});
-      const v = this.queues[origin][0], cost = v.truck ? 2 : 1;
-      const clear = this.moving.filter(v => v.target === lane).every(other => other.x-other.length/2 > this.gate+v.length+4);
-      if (clear && this.tokens[lane] >= cost) {
-        this.tokens[lane] -= cost; this.queues[origin].shift();
-        this.turn[lane] = origin; this.burst[lane] = origin === lane ? this.burst[lane]+1 : 0;
-        this.moving.push({...v, target: lane, x: this.gate, v: Math.min(desired, 5)});
+      const from = chooseMergeOrigin(d.strategy, candidates, {continuing, last: this.turn[index],
+        burst: this.burst[index], born: lane => waiting.get(lane).born});
+      const v = waiting.get(from), cost = v.truck ? 2 : 1;
+      const downstream = [...this.queues[continuing], ...this.moving.filter(other => other.target === continuing || other.from === continuing)];
+      const clear = downstream.filter(other => other !== v && other.x >= gate).every(other => other.x-other.length/2 > gate+v.length+4);
+      if (clear && this.tokens[index] >= cost) {
+        this.tokens[index] -= cost; this.queues[from].splice(this.queues[from].indexOf(v), 1);
+        this.turn[index] = from; this.burst[index] = from === continuing ? this.burst[index]+1 : 0;
+        this.moving.push({...v, from, target: continuing, passed: index, gate, end: stage.end, x: gate, v: Math.min(desired, 5)});
       }
     }
     this.moving.sort((a, b) => b.x-a.x);
-    const fronts = new Map();
     for (const v of this.moving) {
-      const front = fronts.get(v.target), gap = front ? front.x-front.length/2-v.length/2-3-v.x : Infinity;
+      const leaders = [...this.queues[v.target], ...this.moving.filter(other => other.target === v.target || other.from === v.target)];
+      const rear = leaders.filter(other => other !== v && other.x > v.x).reduce((nearest, other) => Math.min(nearest, other.x-other.length/2), Infinity);
+      const next = this.nextStage(v, v.target), limit = next ? next.gate-1 : Infinity;
+      const gap = Math.min(rear-3, limit)-v.length/2-v.x;
       v.v = Math.max(0, Math.min(desired, v.v+dt*1.5, gap/dt)); v.x += v.v*dt;
-      fronts.set(v.target, v);
     }
-    this.moving = this.moving.filter(v => v.x-v.length/2 <= this.length);
+    const transitioning = [];
+    for (const v of this.moving) {
+      if (v.x >= v.end) this.queues[v.target].push(v);
+      else transitioning.push(v);
+    }
+    this.moving = transitioning;
+    for (const queue of this.queues) {
+      queue.sort((a, b) => b.x-a.x);
+      while (queue.length && queue[0].x-queue[0].length/2 > this.length) queue.shift();
+    }
   }
   draw() {
     const rect = this.canvas.getBoundingClientRect();
@@ -112,37 +133,47 @@ export class MergeView {
     const ctx = this.ctx, w = rect.width, h = rect.height;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0); ctx.fillStyle = '#101b28'; ctx.fillRect(0, 0, w, h);
     const d = this.data; if (!d) return;
-    const left = Math.min(110, w*.28), right = 18, top = 38, row = (h-top-18)/d.maximum, roadWidth = w-left-right;
-    const x = value => left+value/this.length*roadWidth, y = lane => top+(lane+.5)*row;
+    const left = Math.min(110, w*.28), right = 18, row = (h-56)/(d.maximum+.8), top = 38+.4*row, roadWidth = w-left-right;
+    const x = value => left+value/this.length*roadWidth;
+    const y = (lane, fraction = 0) => top+(lane+.5+roadwayOffset(d.shift, fraction))*row;
+    const ribbon = (lane, start = 0) => {
+      ctx.beginPath();
+      for (let k = 0; k <= 32; k++) { const t = start+(1-start)*k/32; ctx[k ? 'lineTo' : 'moveTo'](left+t*roadWidth, y(lane-.5, t)); }
+      for (let k = 32; k >= 0; k--) { const t = start+(1-start)*k/32; ctx.lineTo(left+t*roadWidth, y(lane+.5, t)); }
+      ctx.closePath();
+    };
     ctx.font = '12px system-ui'; ctx.fillStyle = '#a7bacb'; ctx.fillText('Fahrtrichtung →', left, 22);
     for (let lane = 0; lane < d.maximum; lane++) {
-      ctx.fillStyle = lane%2 ? '#273747' : '#223241'; ctx.fillRect(left, top+lane*row, roadWidth, row);
-      ctx.strokeStyle = '#a7bacb'; ctx.setLineDash([12, 9]); ctx.beginPath(); ctx.moveTo(left, top+lane*row); ctx.lineTo(w-right, top+lane*row); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = lane%2 ? '#273747' : '#223241'; ribbon(lane); ctx.fill();
+      ctx.strokeStyle = '#a7bacb'; ctx.setLineDash([12, 9]); ctx.beginPath();
+      for (let k = 0; k <= 32; k++) ctx[k ? 'lineTo' : 'moveTo'](left+k/32*roadWidth, y(lane-.5, k/32));
+      ctx.stroke(); ctx.setLineDash([]);
       ctx.fillStyle = '#e5edf5'; ctx.font = '12px system-ui'; ctx.fillText(`Spur ${d.maximum-lane}`, 6, y(lane)-5);
       ctx.font = '10px system-ui'; ctx.fillStyle = '#a7bacb';
       const mix = this.mix?.[lane];
       ctx.fillText(mix ? `${Math.round(mix.trucks*100)} % LKW` : 'optional', 6, y(lane)+11);
-      if (lane >= this.approach || lane >= d.open) {
-        const start = lane >= this.approach ? left : left+roadWidth*.86;
-        ctx.fillStyle = lane >= this.approach ? '#51431e' : '#562832'; ctx.fillRect(start, top+lane*row+1, w-right-start, row-2);
+      if (lane >= this.approach || d.closed.includes(lane)) {
+        const fraction = lane >= this.approach ? 0 : this.stages.find(stage => stage.closing === lane)?.closure ?? .86;
+        const start = left+roadWidth*fraction;
+        ctx.fillStyle = lane >= this.approach ? '#51431e' : '#562832'; ribbon(lane, fraction); ctx.fill();
         ctx.strokeStyle = lane >= this.approach ? '#fbbf24' : '#f16b66'; ctx.save();
-        ctx.beginPath(); ctx.rect(start, top+lane*row+1, w-right-start, row-2); ctx.clip();
-        for (let stripe = start-row; stripe < w; stripe += 20) { ctx.beginPath(); ctx.moveTo(stripe, top+lane*row); ctx.lineTo(stripe+row, top+(lane+1)*row); ctx.stroke(); }
+        ribbon(lane, fraction); ctx.clip();
+        for (let stripe = start-row; stripe < w; stripe += 20) { ctx.beginPath(); ctx.moveTo(stripe, 0); ctx.lineTo(stripe+h, h); ctx.stroke(); }
         ctx.restore();
       }
     }
     const vehicle = (v, lane) => {
       if (v.x < -v.length || v.x > this.length+v.length) return;
-      const px = x(v.x), py = y(lane), length = Math.max(v.truck ? 17 : 9, v.length/this.length*roadWidth), height = Math.min(v.truck ? 15 : 11, row*.5);
+      const px = x(v.x), py = y(lane, v.x/this.length), length = Math.max(v.truck ? 17 : 9, v.length/this.length*roadWidth), height = Math.min(v.truck ? 15 : 11, row*.5);
       ctx.fillStyle = v.truck ? '#8fd8ff' : '#65dac4'; ctx.fillRect(px-length/2, py-height/2, length, height);
       ctx.fillStyle = '#192a3b'; ctx.fillRect(px+length/2-4, py-height/2+2, 2, height-4);
       if (v.truck) ctx.fillRect(px+length/2-7, py-height/2, 1, height);
     };
-    ctx.save(); ctx.beginPath(); ctx.rect(left, top, roadWidth, row*d.maximum); ctx.clip();
+    ctx.save(); ctx.beginPath(); ctx.rect(left, top-.4*row, roadWidth, row*(d.maximum+.8)); ctx.clip();
     for (let lane = 0; lane < this.approach; lane++) for (const v of this.queues?.[lane] || []) vehicle(v, lane);
     for (const v of this.moving || []) {
-      const t = this.mergeEnd > this.gate ? Math.max(0, Math.min(1, (v.x-this.gate)/(this.mergeEnd-this.gate))) : 1;
-      const smooth = t*t*(3-2*t); vehicle(v, v.origin+(v.target-v.origin)*smooth);
+      const t = Math.max(0, Math.min(1, (v.x-v.gate)/(v.end-v.gate)));
+      const smooth = t*t*(3-2*t); vehicle(v, v.from+(v.target-v.from)*smooth);
     }
     ctx.restore();
   }

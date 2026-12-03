@@ -11,6 +11,26 @@ const demand = (graph, vehicles = 900, heavyShare = 0) => ({measuredSources: gra
 const close = {cell: 1, closed: 1, start: 300, end: 1200};
 const approximately = (a, b, tolerance = 1e-6) => assert.ok(Math.abs(a-b) <= tolerance, `${a} != ${b}`);
 
+test('optional approach width is independent of outlet count and expires with the scenario', () => {
+  const graph = buildFlowGraph(chain().map(s => ({...s, lanes: 3, maxLanes: 4})));
+  const input = demand(graph, 8000, .25), road = graph.cells[1];
+  for (const strategy of ['early', 'late', 'zipper']) {
+    const sim = new NetworkSimulation(graph, input, {restriction: {cell: 1, open: 3, approach: 4, strategy, start: 300, end: 1200}});
+    approximately(sim.capacity(1, 500), road.capacity);
+    approximately(sim.availableStorage(1, 500), road.storage*(strategy === 'early' ? 1 : 4/3));
+    assert.equal(sim.approachLanes(1, 299), 3); assert.equal(sim.approachLanes(1, 300), 4);
+    assert.equal(sim.approachLanes(1, 1200), 3);
+    sim.advanceTo(300); sim.step();
+    approximately(sim.receiving[1], road.capacity*graph.step*(strategy === 'early' ? 1 : 4/3));
+    const result = sim.advanceTo(1800);
+    approximately(result.totals.balanceError, 0, 1e-5);
+    approximately(result.totals.pceBalanceError, 0, 1e-5);
+  }
+  for (const approach of [2, 5, 3.5]) assert.throws(() => new NetworkSimulation(graph, input,
+    {restriction: {cell: 1, open: 2, approach, start: 0, end: 60}}));
+  assert.throws(() => new NetworkSimulation(graph, input, {restriction: {cell: 1, open: 4, approach: 3, start: 0, end: 60}}));
+});
+
 test('open-lane scenarios include full closure and optional lanes, with bounded capacity and storage', () => {
   const graph = buildFlowGraph(chain().map(s => ({...s, lanes: 3, maxLanes: 4})));
   assert.equal(graph.cells[1].lanes, 3); assert.equal(graph.cells[1].optionalLanes, 1);

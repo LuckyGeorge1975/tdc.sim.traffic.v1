@@ -16,7 +16,7 @@
 <script>if(location.protocol==='file:')document.getElementById('local-file-help').hidden=false;</script>
 <noscript><p>Bitte JavaScript aktivieren, um Karte und Simulation zu verwenden.</p></noscript>
 <header class="app-header">
-  <div class="brand"><small>TRAFFIC LAB / V0.7.0</small><h1>Rhein-Main</h1></div>
+  <div class="brand"><small>TRAFFIC LAB / V0.8.0</small><h1>Rhein-Main</h1></div>
   <p id="subtitle" class="visually-hidden">Autobahnverkehr · lade Verkehrsdaten …</p>
   <span class="tag" id="data-tag">Lade BASt-Daten …</span>
 </header>
@@ -52,6 +52,12 @@
         </div>
         <div class="field"><label for="bottleneck">Engstellenabschnitt</label><select id="bottleneck"><option value="">Keine zusätzliche Sperrung</option></select></div>
         <div class="field"><span id="lanes-label" class="field-label">Fahrstreifen</span><div id="open-lanes" class="lane-buttons" role="group" aria-labelledby="lanes-label" aria-describedby="lane-note" aria-disabled="true"></div><small id="lane-note">Zuerst einen Autobahnabschnitt auswählen.</small></div>
+        <div class="field"><label for="traffic-layout">Verkehrsführung</label><select id="traffic-layout" disabled><option value="workzone">Baustelle / Fahrstreifeneinzug</option><option value="shoulder-end" disabled>Ende der Zusatzstreifenfreigabe</option></select></div>
+        <label id="shoulder-control" class="checkbox-label" hidden><input id="shoulder-enabled" type="checkbox" disabled> Zusatzstreifen in der Zufahrt freigegeben</label>
+        <div class="time-pair">
+          <div class="field"><label for="closure-side">Einzug von</label><select id="closure-side" disabled><option value="left">Links</option><option value="right">Rechts</option></select></div>
+          <div class="field"><label for="road-shift">Verschwenkung</label><select id="road-shift" disabled><option value="none">Keine</option><option value="left">Nach links</option><option value="right">Nach rechts</option></select></div>
+        </div>
         <div class="field"><span id="strategy-label" class="field-label">Einfädeln</span><div id="merge-strategies" class="strategy-buttons" role="group" aria-labelledby="strategy-label">
           <button type="button" data-strategy="late" aria-pressed="false" disabled>Spät einfädeln</button>
           <button type="button" data-strategy="zipper" aria-pressed="true" disabled>Reißverschluss</button>
@@ -97,7 +103,8 @@
     <p>Gemessene Stundenzahlen schätzen gemeinsam die Netzeinfahrten, damit aufeinanderfolgende Messstellen nicht jeweils als voller zusätzlicher Zufluss zählen. Die Anpassung verwendet die freie Verkehrsverteilung; interne Zählstellen erzeugen keine Fahrzeuge. Abbiegeanteile sind Annahmen: bei Hauptfahrbahn und Rampe 90 % / 10 %, sonst nach Kapazität. Fehlende Randzuflüsse werden mit 0 angesetzt und ausgewiesen. Es gibt keine Quell-Ziel-Matrix oder individuelle Routenwahl; dies ist keine kalibrierte Vorhersage realer Staus.</p>
     <p>Parameter: maximal 2.000 Pkw-Einheiten je Fahrstreifen und Stunde, Staudichte 150 Pkw-Einheiten/km/Fahrstreifen, Stauwelle 15 km/h. Schwerverkehr zählt doppelt; fehlender Schwerverkehrsanteil wird mit 15 % angenommen. Fehlende Fahrstreifen: Hauptfahrbahn 2, Rampe 1. Ohne numerisches Tempolimit: Hauptfahrbahn 130, Rampe 60 km/h; höhere Limits werden auf 130 begrenzt.</p>
     <p>Die Tagesbuttons zeigen den Durchschnitt der ausgewählten Tage. BASt liefert ein gemeinsames Mo–Fr-Profil sowie eigene Profile für Samstag und Sonn-/Feiertage. Mehrere ausgewählte Werktage zählen entsprechend mehrfach im Durchschnitt; es werden keine unterschiedlichen Messprofile für Montag bis Freitag erfunden. Die einzelnen Tagesverläufe werden getrennt simuliert und danach gemittelt.</p>
-    <p>Offene Fahrstreifen: 0 bedeutet Vollsperrung. Optionale Zusatzstreifen werden nur bei entsprechender OSM-Angabe angeboten und nur durch Auswahl während des eingestellten Zeitraums freigegeben. Ein Standstreifen allein gilt nicht als zusätzlicher Fahrstreifen; eine automatische Freigabe nach Verkehrsdichte wird nicht modelliert.</p>
+    <p>Offene Fahrstreifen: 0 bedeutet Vollsperrung. Zusatzstreifen werden nur bei entsprechender OSM-Angabe angeboten. Die Freigabe in der Zufahrt ist unabhängig von der verbleibenden Fahrstreifenzahl wählbar und gilt im eingestellten Zeitraum. Ein Standstreifen allein gilt nicht als zusätzlicher Fahrstreifen; eine automatische Freigabe nach Verkehrsdichte wird nicht modelliert.</p>
+    <p>Baustellen ziehen im Standardszenario Fahrstreifen von links ein; der rechte LKW-Korridor bleibt durchgehend. Rechtsseitige Einzüge sind wählbar. Eine Verschwenkung versetzt die gesamte Fahrbahn, ohne einen Fahrstreifenwechsel zu erzwingen. Das Ende der Zusatzstreifenfreigabe zieht den optionalen rechten Streifen ein. Diese Verkehrsführungen sind Szenarioannahmen, keine importierten Baustellendaten. Bei gleicher Zufahrts- und Restspurzahl berechnet das makroskopische Modell unabhängig von Einzugsseite und Verschwenkung dieselben Kennzahlen.</p>
     <p>Der LKW-Regler überschreibt bei manueller Änderung den Schwerverkehrsanteil an den Netzeinfahrten für das gesamte Szenario. Die Fahrzeugmengen der Datengrundlage bleiben erhalten. „Profilwerte“ stellt die ursprünglichen Anteile wieder her. LKW werden bei gleich verteilter Fahrzeugzahl zuerst der rechten Spur zugeordnet, dann weiter links; die einzelnen Spuranteile sind nicht manuell einstellbar.</p>
     <p>Frühes Einfädeln nutzt im gewählten Abschnitt nur die verbleibenden Spuren als Stauraum; spätes Einfädeln und Reißverschluss nutzen die Zufahrtsspuren bis zur Verengung. Die rechnerische Engstellenkapazität ist bei gleicher Spurzahl gleich. Unterschiede der individuellen Reihenfolge zwischen spätem Einfädeln und Reißverschluss zeigt die schematische Animation; das makroskopische Netzmodell löst einzelne Fahrer und deren Wartezeiten nicht auf.</p>
     <p>Rechenabschnitte sind höchstens etwa 500 m lang; die schmalste Stelle bestimmt ihre Kapazität und ihren Stauraum. Eine gewählte Sperrung gilt für den gesamten zugeordneten Rechenabschnitt. Die Staustrecke summiert Abschnitte oberhalb kritischer Dichte; der Stauanteil zählt den Fahrzeugüberschuss über dieser Dichte. Netzabfluss ist das Mittel der letzten Simulationsminute. Jede Berechnung startet um 00:00 mit leerem Netz; ein Tageswechsel wird nicht fortgeschrieben. Quellenzuordnung und Fahrtrichtung sind automatisch, nicht durchgehend manuell verifiziert.</p>
@@ -108,12 +115,13 @@
 <dialog id="merge-dialog" aria-labelledby="merge-title">
   <div class="merge-heading"><div><h2 id="merge-title">Abschnittssimulation</h2><p id="merge-section-name"></p></div><button id="close-merge" type="button">Schließen</button></div>
   <p id="merge-status" role="status"></p>
+  <p id="merge-layout-description" class="merge-caption"></p>
   <canvas id="merge-canvas" width="1000" height="380" aria-label="Animierte schematische Spurbelegung und Einfädelvorgänge; LKW werden von rechts nach links verteilt."></canvas>
   <div class="animation-controls"><label for="animation-speed">Animationsgeschwindigkeit</label><input id="animation-speed" type="range" min="0.25" max="4" step="0.25" value="1"><output id="animation-speed-label" for="animation-speed">1×</output></div>
   <div class="merge-legend"><span><i class="dot free"></i>PKW</span><span><i class="dot truck"></i>LKW</span><span><i class="dot jam"></i>gesperrt</span></div>
   <div id="lane-mix" class="lane-mix" role="list" aria-label="Fahrzeugmix je Zufahrtsspur"></div>
   <div class="section-metrics"><article>Fahrzeuge im Abschnitt<strong id="section-vehicles">—</strong></article><article>Wartende Fahrzeuge<strong id="section-queue">—</strong></article><article>Abfluss/h · letzte Minute<strong id="section-flow">—</strong></article><article>Geschwindigkeit (geschätzt)<strong id="section-speed">—</strong></article></div>
-  <p class="merge-caption">Kennzahlen aus dem Netzmodell für den gewählten Zeitpunkt. Die Animation zeigt die Spurbelegung und Einfädelreihenfolge schematisch; sie ist keine Vermessung einzelner Fahrzeuge. Einziehungen werden von rechts dargestellt.</p>
+  <p class="merge-caption">Kennzahlen aus dem Netzmodell für den gewählten Zeitpunkt. Mehrere Fahrstreifen enden nacheinander an versetzten Einzugsstellen. Die Animation zeigt Spurbelegung und Einfädelreihenfolge schematisch; Abstände sind nicht vermessen. Zusätzliche Wartezeiten durch individuelle LKW-Spurwechsel werden im Netzmodell nicht aufgelöst.</p>
 </dialog>
 <script type="module" src="src/app/app.js"></script>
 </body>
