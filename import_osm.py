@@ -6,6 +6,7 @@ import http.client
 import json
 import math
 import pathlib
+import re
 import sys
 import tempfile
 import time
@@ -127,6 +128,20 @@ def lanes(tags, direction, one):
     return int(value) if value and value.isdigit() and int(value) > 0 else None
 
 
+def lane_configuration(tags, direction, one):
+    total = lanes(tags, direction, one)
+    suffix = 'forward' if direction == 1 else 'backward'
+    access = tags.get('access:lanes:' + suffix, tags.get('access:lanes', '') if one else '')
+    entries = access.split('|')
+    optional = entries.count('variable') if total and len(entries) == total else 0
+    regular = total - optional if total and optional < total else total
+    conditional = tags.get('lanes:' + suffix + ':conditional', tags.get('lanes:conditional', '') if one else '')
+    additional = [int(n) for n in re.findall(r'(?:^|;)\s*(\d+)\s*@', conditional)]
+    maximum = max([total or 0, *additional]) or None
+    return dict(lanes=regular, maxLanes=maximum,
+                optionalLanes=maximum-regular if maximum and regular else 0)
+
+
 def build(raw):
     validate(raw)
     segments = []
@@ -157,7 +172,7 @@ def build(raw):
                     toNode=ids[index+1 if direction == 1 else index],
                     geometry=[p, q] if direction == 1 else [q, p], length=round(length, 1),
                     road=tags.get('ref', ''), kind=tags['highway'],
-                    lanes=lanes(tags, direction, len(directions) == 1),
+                    **lane_configuration(tags, direction, len(directions) == 1),
                     maxspeed=tags.get('maxspeed:forward' if direction == 1 else 'maxspeed:backward',
                                       tags.get('maxspeed')), name=tags.get('name', '')))
     if not segments:

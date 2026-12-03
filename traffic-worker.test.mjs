@@ -68,6 +68,15 @@ test('worker cancels superseded calculations and returns the newest request', as
   assert.ok(!messages.some(message => message.id === 1 && message.type === 'result'));
 });
 
+test('selected-day averages use calendar weights and retain independent nonlinear queue results', async t => {
+  const {compute} = await workerFor(t);
+  const weekday = await compute(1, 1800), sunday = await compute(2, 1800, {day: 'sunday'});
+  const average = await compute(3, 1800, {days: [{day: 'weekday', weight: 5}, {day: 'sunday', weight: 1}]});
+  assert.ok(Math.abs(average.totals.vehicles-(weekday.totals.vehicles*5+sunday.totals.vehicles)/6) < 1e-8);
+  for (let i = 0; i < graph.cells.length; i++) assert.ok(Math.abs(average.queue[i]-(weekday.queue[i]*5+sunday.queue[i])/6) < 1e-8);
+  assert.ok(Math.abs(average.totals.balanceError) < 1e-8);
+});
+
 test('worker loads prepared minutes and resumes custom closures from the unchanged baseline', async t => {
   const demand = bindBoundaryDemand(graph, [detector], 'weekday', 30000, {calibrate: true});
   const sim = new NetworkSimulation(graph, demand), frames = [];

@@ -1,5 +1,6 @@
 import {bindBoundaryDemand, NetworkSimulation} from './traffic-flow.js';
 import {fetchGzip, unpackCheckpoint} from './prepared-data.js';
+import {meanSnapshots} from './day-selection.js';
 
 let graph = null, detectors = {}, pending = null, running = false, generation = 0;
 const contexts = new Map(), MAX_CONTEXTS = 4, CHECKPOINT_SECONDS = 900;
@@ -39,6 +40,42 @@ async function baselineAt(request, seconds) {
   return unpackCheckpoint(await hours.get(key), minute, graph.cells.length, graph.sources.length);
 }
 
+async function calculate(request, token) {
+  const context = contextFor(request), sim = context.simulation;
+  const target = request.seconds;
+  if (!Number.isFinite(target) || target < 0 || target > 86400) throw Error('Ungültige Tageszeit.');
+  let mode = 'computed';
+  if (baseline && target < 86400) {
+    const seedTime = Math.floor(Math.min(target, request.restriction?.start ?? target)/60)*60;
+    // A changed bottleneck can reuse the unchanged run only before the restriction starts.
+    if (!request.restriction || target <= request.restriction.start || sim.time < seedTime || sim.time > target) {
+      const checkpoint = await baselineAt(request, seedTime);
+      if (generation !== token) return null;
+      sim.restore(checkpoint); context.checkpoints.set(seedTime, sim.checkpoint());
+      if (seedTime === target) mode = 'precomputed';
+    }
+  }
+  if (sim.time > target+1e-8) {
+    const time = Math.max(...[...context.checkpoints.keys()].filter(time => time <= target));
+    sim.restore(context.checkpoints.get(time));
+  }
+  let lastProgress = 0;
+  while (target-sim.time > 1e-8 && generation === token) {
+    const started = performance.now();
+    while (target-sim.time > 1e-8 && performance.now()-started < 35) {
+      const checkpointTime = (Math.floor((sim.time+1e-8)/CHECKPOINT_SECONDS)+1)*CHECKPOINT_SECONDS;
+      sim.step(Math.min(target-sim.time, checkpointTime-sim.time));
+      if (Math.abs(sim.time-checkpointTime) < 1e-8) context.checkpoints.set(checkpointTime, sim.checkpoint());
+    }
+    if (performance.now()-lastProgress > 200) {
+      postMessage({type: 'progress', id: request.id, computed: sim.time, target});
+      lastProgress = performance.now();
+    }
+    await yieldTask();
+  }
+  return generation === token ? {snapshot: sim.snapshot(), mode} : null;
+}
+
 async function run() {
   if (running) return;
   running = true;
@@ -48,39 +85,16 @@ async function run() {
       pending = null;
       try {
         postMessage({type: 'progress', id: request.id, phase: 'preparing'});
-        const context = contextFor(request), sim = context.simulation;
-        const target = request.seconds;
-        if (!Number.isFinite(target) || target < 0 || target > 86400) throw Error('Ungültige Tageszeit.');
-        let mode = 'computed';
-        if (baseline && target < 86400) {
-          const seedTime = Math.floor(Math.min(target, request.restriction?.start ?? target)/60)*60;
-          // A changed bottleneck can reuse the unchanged run only before the restriction starts.
-          if (!request.restriction || target <= request.restriction.start || sim.time < seedTime || sim.time > target) {
-            const checkpoint = await baselineAt(request, seedTime);
-            if (generation !== token) continue;
-            sim.restore(checkpoint); context.checkpoints.set(seedTime, sim.checkpoint());
-            if (seedTime === target) mode = 'precomputed';
-          }
+        const days = request.days || [{day: request.day, weight: 1}];
+        if (!days.length || days.some(({day, weight}) => !['weekday', 'saturday', 'sunday'].includes(day) || !Number.isFinite(weight) || weight <= 0)) throw Error('Ungültige Tagesauswahl.');
+        const totalWeight = days.reduce((sum, d) => sum+d.weight, 0), entries = [];
+        for (const {day, weight} of days) {
+          const result = await calculate({...request, day}, token);
+          if (!result) break;
+          entries.push({...result, weight: weight/totalWeight});
         }
-        if (sim.time > target+1e-8) {
-          const time = Math.max(...[...context.checkpoints.keys()].filter(time => time <= target));
-          sim.restore(context.checkpoints.get(time));
-        }
-        let lastProgress = 0;
-        while (target-sim.time > 1e-8 && generation === token) {
-          const started = performance.now();
-          while (target-sim.time > 1e-8 && performance.now()-started < 35) {
-            const checkpointTime = (Math.floor((sim.time+1e-8)/CHECKPOINT_SECONDS)+1)*CHECKPOINT_SECONDS;
-            sim.step(Math.min(target-sim.time, checkpointTime-sim.time));
-            if (Math.abs(sim.time-checkpointTime) < 1e-8) context.checkpoints.set(checkpointTime, sim.checkpoint());
-          }
-          if (performance.now()-lastProgress > 200) {
-            postMessage({type: 'progress', id: request.id, computed: sim.time, target});
-            lastProgress = performance.now();
-          }
-          await yieldTask();
-        }
-        if (generation === token) postMessage({type: 'result', id: request.id, snapshot: sim.snapshot(), mode});
+        if (generation === token && entries.length === days.length) postMessage({type: 'result', id: request.id,
+          snapshot: meanSnapshots(entries), mode: entries.every(e => e.mode === 'precomputed') ? 'precomputed' : 'computed'});
       } catch (error) {
         if (generation === token) postMessage({type: 'error', id: request.id, message: error.message});
       }

@@ -1,4 +1,4 @@
-# Traffic Lab Rhein-Main v0.6.0
+# Traffic Lab Rhein-Main v0.6.1
 
 Node 22+ runs the preparation, local server and tests. Python 3.11+ is needed only for data imports. No third-party packages are required. Live site: https://luckygeorge1975.github.io/tdc.sim.traffic.v1/
 
@@ -7,7 +7,13 @@ npm run prepare
 npm start
 ```
 
-Open http://127.0.0.1:8000. Opening index.html directly from Explorer does not work because browsers block module/data loading on file URLs; the page displays a startup hint. The normalized BASt 2025 profiles, OSM network and geography are versioned in data/. Preparation runs once and skips unchanged inputs on subsequent invocations. Select time, day type and traffic source. To study spillback, choose an "Engstellenabschnitt" on the map or in the combobox, the closed lane count, and closure start/end times. The chosen road section is highlighted in yellow. All scenarios start empty at midnight.
+Open http://127.0.0.1:8000. Opening index.html directly from Explorer does not work because browsers block module/data loading on file URLs; the page displays a startup hint. The normalized BASt 2025 profiles, OSM network and geography are versioned in data/. Preparation runs once and skips unchanged inputs on subsequent invocations. Select time, weekdays and traffic source. To study spillback, choose an "Engstellenabschnitt" on the map or in the combobox, the number of open lanes, and the change's start/end times. The chosen road section is highlighted in yellow. All scenarios start empty at midnight.
+
+## Weekdays and open lanes
+
+Seven toggle buttons select Mo, Di, Mi, Do, Fr, Sa and So. Mo–Fr are selected initially; at least one day remains selected. BASt provides a shared Mo–Fr profile, a Saturday profile and a Sunday/holiday profile, rather than distinct measured Monday–Friday profiles. The UI states this explicitly. Results are the equally weighted mean of the selected calendar days: selecting Mo–Fr plus Sa assigns 5/6 to the weekday run and 1/6 to Saturday. The worker averages the independently simulated outcomes, including queues and conserved vehicle balances; it does not simulate an artificial averaged demand. Standard combinations reuse the existing prepared runs. Custom lane scenarios apply identically to each selected profile before averaging. Detector means use the same calendar weights; sample counts include each underlying profile once, and missing observations stay unknown. Synthetic profiles are identical across all weekdays.
+
+"Offene Fahrstreifen" lists every integer from 0 to the selected cell's maximum. 0 is a full closure. Counts above the regular lane count are labelled "(optional)"; for a 3+1 section the list is 0, 1, 2, 3, 4 (optional). Selecting another section rebuilds the list and defaults to its regular lane count. Using that regular count reuses the unchanged prepared run. Other counts apply only during the selected interval. The importer distinguishes `access:lanes=...|variable` and greater `lanes:conditional` counts from permanently available lanes; the A5's documented variable fourth lane is retained as an optional lane. A physical shoulder alone never implies a usable extra lane. Optional availability is shown only where present in the imported data, which may be incomplete. Each cell retains the narrowest regular and maximum cross section of its members. Selecting an optional lane explicitly increases capacity and available storage; it is not activated automatically by density. Closing/reverting lanes preserves vehicles already present and limits subsequent entry until sufficient space is available.
 
 ## Preparation and deployment
 
@@ -130,7 +136,7 @@ npm test
 python -m unittest -v test_import_bast test_import_osm test_import_geography
 ```
 
-45 JavaScript tests and 34 Python tests cover import quality, geography layer classification/simplification, provenance, source/meter separation, graph connections, conservation of vehicles/PCE, finite storage, upstream spillback, blocked off-ramps, weighted merges, exact closure times, clearance after reopening, missing sources, joint boundary estimation, deterministic checkpoint replay, cancellation of stale worker requests, nearest-carriageway picking, section-boundary clipping, bounded camera focus, lossless binary preparation, invalid chunks and prepared worker results/custom restriction reuse.
+52 JavaScript tests and 36 Python tests cover import quality, geography layer classification/simplification, provenance, source/meter separation, graph connections, conservation of vehicles/PCE, finite storage, upstream spillback, blocked off-ramps, weighted merges, exact closure times, clearance after reopening, missing sources, joint boundary estimation, deterministic checkpoint replay, cancellation of stale worker requests, nearest-carriageway picking, section-boundary clipping, bounded camera focus, lossless binary preparation, invalid chunks, prepared worker results/custom restriction reuse, calendar-weighted independent day averages, section-specific lane choices and optional-lane metadata/capacity/storage.
 
 An independent pass over the national BASt archive recomputed 54 hourly bins and sample counts (three stations, both directions, three day types, 00:00/08:00/17:00); all agreed exactly after rounding. For example, Heusenstamm A3 R1 has 5,195.096 vehicles/hour from 230 valid 08:00 weekday observations; R2 has 3,797.068 from 234 observations. Missing Rödelheim observations stayed null.
 

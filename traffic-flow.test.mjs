@@ -11,6 +11,29 @@ const demand = (graph, vehicles = 900, heavyShare = 0) => ({measuredSources: gra
 const close = {cell: 1, closed: 1, start: 300, end: 1200};
 const approximately = (a, b, tolerance = 1e-6) => assert.ok(Math.abs(a-b) <= tolerance, `${a} != ${b}`);
 
+test('open-lane scenarios include full closure and optional lanes, with bounded capacity and storage', () => {
+  const graph = buildFlowGraph(chain().map(s => ({...s, lanes: 3, maxLanes: 4})));
+  assert.equal(graph.cells[1].lanes, 3); assert.equal(graph.cells[1].optionalLanes, 1);
+  const input = demand(graph, 8000, .1);
+  for (const open of [0, 1, 2, 3, 4]) {
+    const sim = new NetworkSimulation(graph, input, {restriction: {cell: 1, open, start: 300, end: 1200}});
+    approximately(sim.capacity(1, 500), graph.cells[1].capacity*open/3);
+    approximately(sim.capacity(1, 1300), graph.cells[1].capacity);
+    sim.advanceTo(1800);
+    approximately(sim.snapshot().totals.balanceError, 0, 1e-5);
+    assert.ok(sim.n[1] <= graph.cells[1].maxStorage+1e-8);
+  }
+  assert.throws(() => new NetworkSimulation(graph, input, {restriction: {cell: 1, open: 5, start: 0, end: 60}}));
+  assert.throws(() => new NetworkSimulation(graph, input, {restriction: {cell: 1, open: -1, start: 0, end: 60}}));
+});
+
+test('a section cannot offer an optional lane beyond its narrowest maximum cross section', () => {
+  const graph = buildFlowGraph([segment('a', 1, 2, {length: 250, lanes: 3, maxLanes: 4}),
+    segment('b', 2, 3, {length: 250, lanes: 3, maxLanes: 3})]);
+  assert.equal(graph.cells[0].maxLanes, 3);
+  assert.equal(graph.cells[0].optionalLanes, 0);
+});
+
 function conserved(sim) {
   const snapshot = sim.snapshot();
   approximately(snapshot.totals.balanceError, 0, 1e-5);

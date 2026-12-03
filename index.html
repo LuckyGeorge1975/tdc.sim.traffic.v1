@@ -16,7 +16,7 @@
 <script>if(location.protocol==='file:')document.getElementById('local-file-help').hidden=false;</script>
 <noscript><p>Bitte JavaScript aktivieren, um Karte und Simulation zu verwenden.</p></noscript>
 <header class="app-header">
-  <div class="brand"><small>TRAFFIC LAB / V0.6.0</small><h1>Rhein-Main</h1></div>
+  <div class="brand"><small>TRAFFIC LAB / V0.6.1</small><h1>Rhein-Main</h1></div>
   <p id="subtitle" class="visually-hidden">Autobahnverkehr · lade Verkehrsdaten …</p>
   <span class="tag" id="data-tag">Lade BASt-Daten …</span>
 </header>
@@ -39,12 +39,23 @@
       <h2 id="options-title">Optionen</h2>
       <div class="option-fields">
         <div class="field"><label for="source">Verkehrsdaten</label><select id="source"><option value="bast">BASt · historische Stundenmittel</option><option value="synthetic">Synthetische Vergleichsprofile</option></select></div>
-        <div class="field"><label for="day">Tagtyp</label><select id="day"><option value="weekday">Mo–Fr ohne Feiertage</option><option value="saturday">Samstag ohne Feiertage</option><option value="sunday">Sonn- und Feiertage</option></select></div>
+        <div class="field"><span id="days-label" class="field-label">Wochentage</span>
+          <div id="day-buttons" class="day-buttons" role="group" aria-labelledby="days-label" aria-describedby="day-summary day-note">
+            <button type="button" data-day="0" aria-label="Montag" aria-pressed="true">Mo</button>
+            <button type="button" data-day="1" aria-label="Dienstag" aria-pressed="true">Di</button>
+            <button type="button" data-day="2" aria-label="Mittwoch" aria-pressed="true">Mi</button>
+            <button type="button" data-day="3" aria-label="Donnerstag" aria-pressed="true">Do</button>
+            <button type="button" data-day="4" aria-label="Freitag" aria-pressed="true">Fr</button>
+            <button type="button" data-day="5" aria-label="Samstag" aria-pressed="false">Sa</button>
+            <button type="button" data-day="6" aria-label="Sonntag" aria-pressed="false">So</button>
+          </div><small id="day-summary">Mo–Fr ausgewählt · Durchschnitt aus 5 Tagen</small>
+          <small id="day-note">BASt: Mo–Fr teilen ein gemeinsames Profil; Sa und So/Feiertage haben eigene Profile.</small>
+        </div>
         <div class="field"><label for="bottleneck">Engstellenabschnitt</label><select id="bottleneck"><option value="">Keine zusätzliche Sperrung</option></select></div>
-        <div class="field"><label for="closed-lanes">Gesperrte Fahrstreifen</label><select id="closed-lanes" disabled><option value="1">1 Fahrstreifen</option><option value="2">2 Fahrstreifen</option><option value="all">Alle Fahrstreifen</option></select></div>
+        <div class="field"><label for="open-lanes">Offene Fahrstreifen</label><select id="open-lanes" disabled></select><small id="lane-note">Zuerst einen Autobahnabschnitt auswählen.</small></div>
         <div class="time-pair">
-          <div class="field"><label for="closure-start">Sperrbeginn</label><input id="closure-start" type="time" value="07:00" disabled></div>
-          <div class="field"><label for="closure-end">Sperrende</label><input id="closure-end" type="time" value="09:00" disabled></div>
+          <div class="field"><label for="closure-start">Gültig ab</label><input id="closure-start" type="time" value="07:00" disabled></div>
+          <div class="field"><label for="closure-end">Gültig bis</label><input id="closure-end" type="time" value="09:00" disabled></div>
         </div>
         <div class="map-layers"><h3>Kartengrundlage</h3><label class="checkbox-label" for="show-geography"><input id="show-geography" type="checkbox" checked> Geografische Orientierung</label><p id="geography-status" role="status">Lade Orte und Landschaft …</p></div>
       </div>
@@ -76,6 +87,8 @@
     <p>Ein makroskopisches Netzmodell reicht Fahrzeuge über dieselben OSM-Knoten weiter. Begrenzter Stauraum und eine rückwärts laufende Stauwelle begrenzen den Zufluss davorliegender Abschnitte. Zusammenführungen teilen die Aufnahmekapazität; blockierte Abbiegeäste können im FIFO-Modell auch den übrigen Zufluss bremsen. Pkw und Schwerverkehr bleiben in der Fahrzeugbilanz erhalten.</p>
     <p>Gemessene Stundenzahlen schätzen gemeinsam die Netzeinfahrten, damit aufeinanderfolgende Messstellen nicht jeweils als voller zusätzlicher Zufluss zählen. Die Anpassung verwendet die freie Verkehrsverteilung; interne Zählstellen erzeugen keine Fahrzeuge. Abbiegeanteile sind Annahmen: bei Hauptfahrbahn und Rampe 90 % / 10 %, sonst nach Kapazität. Fehlende Randzuflüsse werden mit 0 angesetzt und ausgewiesen. Es gibt keine Quell-Ziel-Matrix oder individuelle Routenwahl; dies ist keine kalibrierte Vorhersage realer Staus.</p>
     <p>Parameter: maximal 2.000 Pkw-Einheiten je Fahrstreifen und Stunde, Staudichte 150 Pkw-Einheiten/km/Fahrstreifen, Stauwelle 15 km/h. Schwerverkehr zählt doppelt; fehlender Schwerverkehrsanteil wird mit 15 % angenommen. Fehlende Fahrstreifen: Hauptfahrbahn 2, Rampe 1. Ohne numerisches Tempolimit: Hauptfahrbahn 130, Rampe 60 km/h; höhere Limits werden auf 130 begrenzt.</p>
+    <p>Die Tagesbuttons zeigen den Durchschnitt der ausgewählten Tage. BASt liefert ein gemeinsames Mo–Fr-Profil sowie eigene Profile für Samstag und Sonn-/Feiertage. Mehrere ausgewählte Werktage zählen entsprechend mehrfach im Durchschnitt; es werden keine unterschiedlichen Messprofile für Montag bis Freitag erfunden. Die einzelnen Tagesverläufe werden getrennt simuliert und danach gemittelt.</p>
+    <p>Offene Fahrstreifen: 0 bedeutet Vollsperrung. Optionale Zusatzstreifen werden nur bei entsprechender OSM-Angabe angeboten und nur durch Auswahl während des eingestellten Zeitraums freigegeben. Ein Standstreifen allein gilt nicht als zusätzlicher Fahrstreifen; eine automatische Freigabe nach Verkehrsdichte wird nicht modelliert.</p>
     <p>Rechenabschnitte sind höchstens etwa 500 m lang; die schmalste Stelle bestimmt ihre Kapazität und ihren Stauraum. Eine gewählte Sperrung gilt für den gesamten zugeordneten Rechenabschnitt. Die Staustrecke summiert Abschnitte oberhalb kritischer Dichte; der Stauanteil zählt den Fahrzeugüberschuss über dieser Dichte. Netzabfluss ist das Mittel der letzten Simulationsminute. Jede Berechnung startet um 00:00 mit leerem Netz; ein Tageswechsel wird nicht fortgeschrieben. Quellenzuordnung und Fahrtrichtung sind automatisch, nicht durchgehend manuell verifiziert.</p>
 
     </details></footer>

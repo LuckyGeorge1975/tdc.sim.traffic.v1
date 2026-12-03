@@ -1,7 +1,7 @@
-import {observationAt} from './bast.js';
 import {TrafficMap} from './traffic-map.js';
 import {cellAtFraction} from './map-interaction.js';
 import {fetchGzip, PREPARED_VERSION} from './prepared-data.js';
+import {dayWeights, dayLabel, meanObservation, laneChoices} from './day-selection.js';
 
 const $ = id => document.getElementById(id);
 const nf = new Intl.NumberFormat('de-DE', {maximumFractionDigits: 0});
@@ -14,6 +14,8 @@ let localStates = new Map();
 const closureCells = new Map();
 const optionByCell = new Map();
 let sections = new Map();
+const selectedDays = new Set([0, 1, 2, 3, 4]);
+let laneCell = null;
 const clock = seconds => String(Math.floor(seconds/3600)).padStart(2, '0')+':'+String(Math.floor(seconds/60)%60).padStart(2, '0');
 
 const mapView = new TrafficMap(canvas, {
@@ -72,11 +74,11 @@ function focusSelectedSection() {
 }
 
 function draw() {
-  const hour = +$('time').value/60, day = $('day').value;
+  const hour = +$('time').value/60, weights = dayWeights(selectedDays);
   const markers = $('source').value !== 'bast' ? [] : stations.map(station => ({...station,
     available: station.directions.some(d => {
       const direction = directions.get(`${station.id}-R${d.direction}`);
-      return direction?.segmentId && observationAt(direction, day, hour)?.vehicles != null;
+      return direction?.segmentId && meanObservation(direction, weights, hour)?.vehicles != null;
     }),
   }));
   const selected = sections.get(closureCells.get($('bottleneck').value));
@@ -104,15 +106,19 @@ function renderMeasurementsOnly() {
   $('table-title').textContent = 'BASt-Messwerte · Netzberechnung ohne OSM nicht verfügbar';
   for (const id of ['flow', 'queue', 'over']) $(id).textContent = '—';
   $('rows').replaceChildren(...[...directions.values()].map(direction => {
-    const obs = observationAt(direction, $('day').value, hour);
+    const obs = meanObservation(direction, dayWeights(selectedDays), hour);
     return appendRow([`${direction.road} · ${direction.name} (R${direction.direction})`, '—', format(obs?.vehicles), '—', '—', format(obs?.samples)]);
   }));
 }
 
 function render() {
-  const hour = +$('time').value/60, day = $('day').value, empirical = $('source').value === 'bast' && bast;
+  const hour = +$('time').value/60, weights = dayWeights(selectedDays), empirical = $('source').value === 'bast' && bast;
   $('clock').textContent = clock(hour*3600);
-  $('day').disabled = !empirical;
+  const label = dayLabel(selectedDays);
+  $('results-title').textContent = `Simulationsergebnisse · ${selectedDays.size > 1 ? 'Durchschnitt ' : ''}${label}`;
+  $('day-summary').textContent = `${label} ausgewählt · ${selectedDays.size > 1 ? 'Durchschnitt aus '+selectedDays.size+' Tagen' : 'ein Tag'}`;
+  $('day-note').textContent = empirical ? 'BASt: Mo–Fr teilen ein gemeinsames Profil; Sa und So/Feiertage haben eigene Profile.'
+    : 'Die synthetischen Profile sind an allen Wochentagen gleich.';
   $('data-tag').textContent = empirical ? `BASt ${bast.year} · Netzsimulation` : 'Synthetische Netzsimulation';
   $('subtitle').textContent = 'Autobahnverkehr · Verkehrsströme und Rückstau im verbundenen Netz';
   $('station-legend').hidden = !empirical;
@@ -140,8 +146,8 @@ function render() {
     + `${format(totals.exited)} ausgefahren + ${format(totals.vehicles)} im Netz + ${format(totals.outside)} vor Einfahrten. `
     + `Rechenabweichung: ${totals.balanceError.toExponential(1)} Fahrzeuge.`;
   $('status').textContent = `OSM: ${format(net.length)} Segmente · ${format(graph.cells.length)} Rechenabschnitte · `
-    + `Stand ${networkStamp} · ${snapshot.sourceCoverage.assigned}/${snapshot.sourceCoverage.total} Randzuflüsse mit Profil; `
-    + `${snapshot.sourceCoverage.missing} für diese Stunde ohne Messgrundlage (Nullzufluss angenommen). ${loadingError}`;
+    + `Stand ${networkStamp} · ${decimal.format(snapshot.sourceCoverage.assigned)}/${snapshot.sourceCoverage.total} Randzuflüsse mit Profil (Tagesmittel); `
+    + `${decimal.format(snapshot.sourceCoverage.missing)} für diese Stunde ohne Messgrundlage (Nullzufluss angenommen). ${loadingError}`;
   if (snapshot.calibration) {
     const error = snapshot.calibration.hourlyRelativeError[Math.floor(hour)];
     $('status').textContent += ` Randzuflüsse gemeinsam angenähert; Abweichung der freien Verkehrsverteilung zu Messwerten: ${error == null ? 'unbekannt' : decimal.format(error*100)+' %'}.`;
@@ -151,7 +157,7 @@ function render() {
     $('table-title').textContent = 'BASt-Messwerte und Netzsimulation';
     $('input-heading').textContent = 'Messmittel/h'; $('sample-heading').textContent = 'Gültige Stunden';
     const values = [...directions.values()].map(direction => ({direction, cell: primaryCell(direction.segmentId),
-      observation: observationAt(direction, day, hour)}));
+      observation: meanObservation(direction, weights, hour)}));
     values.sort((a, b) => (snapshot.queue[b.cell] ?? -1)-(snapshot.queue[a.cell] ?? -1) || a.direction.id.localeCompare(b.direction.id));
     for (const {direction, observation, cell} of values) {
       const heavy = observation?.heavyShare;
@@ -164,7 +170,7 @@ function render() {
         + `Schwerverkehr aus ${format(observation?.heavySamples ?? 0)} gepaarten Stunden. `
         + 'Modellabfluss: letzte Simulationsminute. Stauanteil: Fahrzeuge oberhalb kritischer Dichte im zugeordneten Abschnitt.'));
     }
-    $('quality').textContent = `${format(stations.length)} Zählstellen · `
+    $('quality').textContent = `Tagesauswahl: ${label}. ${format(stations.length)} Zählstellen · `
       + `${values.filter(v => v.observation?.vehicles != null).length}/${values.length} Richtungen mit Messwert für diese Stunde. `
       + `Messmittel: Stunde ab ${clock(Math.floor(hour)*3600)}; Netzabfluss: letzte Minute vor ${clock(hour*3600)}. `
       + 'Messungen werden mit dem weitergereichten Netzverkehr verglichen; interne Zählstellen erzeugen keine zusätzlichen Fahrzeuge. '
@@ -185,14 +191,29 @@ function render() {
   draw();
 }
 
+function syncLaneChoices() {
+  const id = closureCells.get($('bottleneck').value), cell = graph?.cells[id];
+  if (!cell) { laneCell = null; $('open-lanes').replaceChildren(); $('lane-note').textContent = 'Zuerst einen Autobahnabschnitt auswählen.'; return; }
+  if (laneCell === id) return;
+  laneCell = id;
+  $('open-lanes').replaceChildren(...laneChoices(cell).map(({open, label}) => new Option(label, String(open))));
+  $('open-lanes').value = String(cell.lanes);
+  $('lane-note').textContent = `${cell.lanes} regulär${cell.optionalLanes ? ' + '+cell.optionalLanes+' optional' : ''} in dieser Richtung.`
+    + (cell.assumedLanes ? ' Reguläre Zahl mangels OSM-Angabe angenommen.' : '')
+    + (cell.optionalLanes ? ' Optional nur bei Freigabe; keine automatische Aktivierung.' : '');
+}
+
 function readRestriction() {
   const cell = closureCells.get($('bottleneck').value), selected = cell !== undefined;
-  for (const id of ['closed-lanes', 'closure-start', 'closure-end']) $(id).disabled = !selected;
+  syncLaneChoices();
+  for (const id of ['open-lanes', 'closure-start', 'closure-end']) $(id).disabled = !selected;
   if (!selected) return null;
   const toSeconds = value => { const [h, m] = value.split(':').map(Number); return h*3600+m*60; };
   const start = toSeconds($('closure-start').value), end = toSeconds($('closure-end').value);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw Error('Das Sperrende muss nach dem Sperrbeginn liegen.');
-  return {cell, closed: $('closed-lanes').value === 'all' ? graph.cells[cell].lanes : +$('closed-lanes').value, start, end};
+  const open = Number($('open-lanes').value), maximum = graph.cells[cell].maxLanes ?? graph.cells[cell].lanes;
+  if (!Number.isInteger(open) || open < 0 || open > maximum) throw Error('Ungültige Zahl offener Fahrstreifen.');
+  return open === graph.cells[cell].lanes ? null : {cell, open, start, end};
 }
 
 let debounce = null;
@@ -207,15 +228,22 @@ function requestSimulation() {
     $('compute-status').textContent = error.message; $('sim-progress').hidden = true; render(); return;
   }
   render();
-  $('compute-status').textContent = 'Berechne das verbundene Verkehrsnetz …';
+  $('compute-status').textContent = activeRestriction ? 'Berechne Fahrstreifenszenario …' : 'Lade vorberechneten Tagesverlauf …';
   $('sim-progress').hidden = false; $('sim-progress').value = 0;
   $('status').textContent = 'Berechnung mit Fahrzeugerhaltung und begrenztem Stauraum. Karte und Tabelle werden danach aktualisiert.';
   debounce = setTimeout(() => worker.postMessage({type: 'compute', id,
-    seconds: +$('time').value*60, source: $('source').value, day: $('day').value, restriction: activeRestriction}), 100);
+    seconds: +$('time').value*60, source: $('source').value, days: dayWeights(selectedDays), restriction: activeRestriction}), 100);
 }
 
-for (const id of ['time', 'day', 'source', 'closed-lanes', 'closure-start', 'closure-end']) $(id).addEventListener('input', requestSimulation);
+for (const id of ['time', 'source', 'open-lanes', 'closure-start', 'closure-end']) $(id).addEventListener('input', requestSimulation);
 $('bottleneck').addEventListener('input', () => { focusSelectedSection(); requestSimulation(); });
+for (const button of $('day-buttons').querySelectorAll('button')) button.addEventListener('click', () => {
+  const day = Number(button.dataset.day);
+  if (selectedDays.has(day)) { if (selectedDays.size === 1) return; selectedDays.delete(day); }
+  else selectedDays.add(day);
+  for (const item of $('day-buttons').querySelectorAll('button')) item.setAttribute('aria-pressed', String(selectedDays.has(Number(item.dataset.day))));
+  requestSimulation();
+});
 
 async function loadJSON(path) {
   const response = await fetch(path);
@@ -276,7 +304,7 @@ try {
       snapshot = data.snapshot; $('sim-progress').hidden = true;
       $('compute-status').textContent = data.mode === 'precomputed'
         ? `Vorberechneter Tagesverlauf · ${clock(snapshot.time)} · Start um 00:00 mit leerem Netz`
-        : `Sperrszenario bis ${clock(snapshot.time)} berechnet · Start um 00:00 mit leerem Netz`;
+        : `Fahrstreifenszenario bis ${clock(snapshot.time)} berechnet · Start um 00:00 mit leerem Netz`;
       render();
     } else if (data.type === 'error') {
       $('sim-progress').hidden = true; $('compute-status').textContent = 'Netzberechnung fehlgeschlagen: '+data.message;

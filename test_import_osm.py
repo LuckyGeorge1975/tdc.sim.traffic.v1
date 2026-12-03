@@ -25,6 +25,21 @@ def response(data=RAW):
 
 
 class ImportTests(unittest.TestCase):
+    def test_variable_access_lane_is_optional_not_permanently_open(self):
+        way = copy.deepcopy(WAY)
+        way['tags'].update({'lanes': '4', 'access:lanes': 'yes|yes|yes|variable'})
+        segment = osm.build({'elements': [way]})['segments'][0]
+        self.assertEqual((segment['lanes'], segment['maxLanes'], segment['optionalLanes']), (3, 4, 1))
+
+    def test_conditional_and_directional_lanes_do_not_create_extra_lanes_from_a_shoulder(self):
+        self.assertEqual(osm.lane_configuration({'lanes': '3', 'shoulder': 'right'}, 1, True),
+                         {'lanes': 3, 'maxLanes': 3, 'optionalLanes': 0})
+        self.assertEqual(osm.lane_configuration({'lanes': '3', 'lanes:conditional': '4 @ (signals)'}, 1, True),
+                         {'lanes': 3, 'maxLanes': 4, 'optionalLanes': 1})
+        tags = {'lanes:forward': '4', 'access:lanes:forward': 'yes|yes|yes|variable', 'lanes:backward': '2'}
+        self.assertEqual(osm.lane_configuration(tags, 1, False)['optionalLanes'], 1)
+        self.assertEqual(osm.lane_configuration(tags, -1, False)['maxLanes'], 2)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

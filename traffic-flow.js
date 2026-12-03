@@ -44,7 +44,7 @@ export function buildFlowGraph(segments, {cellLength = 500, jamDensity = .15, wa
   for (const members of chains) {
     const total = members.reduce((sum, i) => sum + segments[i].length, 0);
     const count = Math.max(1, Math.ceil(total/cellLength)), length = total/count, base = cells.length;
-    for (let c = 0; c < count; c++) cells.push({id: cells.length, length, lanes: Infinity, storage: 0,
+    for (let c = 0; c < count; c++) cells.push({id: cells.length, length, lanes: Infinity, maxLanes: Infinity, storage: 0,
       travelTime: 0, assumedLanes: false, road: '', kind: 'motorway_link', members: []});
     let offset = 0;
     for (const index of members) {
@@ -58,6 +58,7 @@ export function buildFlowGraph(segments, {cellLength = 500, jamDensity = .15, wa
         const overlap = Math.min(end, (c+1)*length)-Math.max(start, c*length), cell = cells[base+c];
         if (overlap <= 0) continue;
         cell.lanes = Math.min(cell.lanes, lanes);
+        cell.maxLanes = Math.min(cell.maxLanes, Number.isInteger(segment.maxLanes) ? Math.max(lanes, segment.maxLanes) : lanes);
         // Use the narrowest cross section throughout a cell: no artificial extra storage at a bottleneck.
         cell.travelTime += overlap/speedOf(segment);
         cell.assumedLanes ||= assumedLanes;
@@ -76,6 +77,8 @@ export function buildFlowGraph(segments, {cellLength = 500, jamDensity = .15, wa
       cell.speed = cell.length/cell.travelTime;
       cell.waveSpeed = waveSpeed;
       cell.storage = cell.length*cell.lanes*jamDensity;
+      cell.optionalLanes = cell.maxLanes-cell.lanes;
+      cell.maxStorage = cell.storage*cell.maxLanes/cell.lanes;
       cell.capacity = cell.lanes*Math.min(2000/3600, jamDensity*cell.speed*waveSpeed/(cell.speed+waveSpeed));
       if (c) pairs.push([base+c-1, base+c]);
     }
@@ -295,7 +298,9 @@ export function fitBoundaryDemand(graph, detectors, demand) {
 export class NetworkSimulation {
   constructor(graph, demand, {restriction = null, initial = null} = {}) {
     if (restriction && (!Number.isInteger(restriction.cell) || !graph.cells[restriction.cell]
-      || !Number.isFinite(restriction.closed) || restriction.closed < 0
+      || (restriction.open !== undefined
+        ? !Number.isInteger(restriction.open) || restriction.open < 0 || restriction.open > (graph.cells[restriction.cell].maxLanes ?? graph.cells[restriction.cell].lanes)
+        : !Number.isFinite(restriction.closed) || restriction.closed < 0)
       || !Number.isFinite(restriction.start) || !Number.isFinite(restriction.end)
       || restriction.start < 0 || restriction.end <= restriction.start)) throw Error('Ungültige Engstelle.');
     this.graph = graph; this.demand = demand; this.restriction = restriction;
@@ -345,7 +350,13 @@ export class NetworkSimulation {
   capacity(cell, time = this.time) {
     const road = this.graph.cells[cell], restriction = this.restriction;
     return restriction && restriction.cell === cell && time >= restriction.start && time < restriction.end
-      ? road.capacity*Math.max(0, road.lanes-restriction.closed)/road.lanes : road.capacity;
+      ? road.capacity*this.openLanes(cell, time)/road.lanes : road.capacity;
+  }
+
+  openLanes(cell, time = this.time) {
+    const road = this.graph.cells[cell], restriction = this.restriction;
+    return restriction && restriction.cell === cell && time >= restriction.start && time < restriction.end
+      ? restriction.open ?? Math.max(0, road.lanes-restriction.closed) : road.lanes;
   }
 
   step(seconds = this.graph.step) {
@@ -360,7 +371,8 @@ export class NetworkSimulation {
     for (let i = 0; i < graph.cells.length; i++) {
       const limit = (i === closedCell ? closedCap : this.capacities[i])*dt;
       this.sending[i] = Math.min(this.n[i]*this.vOverLength[i]*dt, limit);
-      this.receiving[i] = Math.min(Math.max(0, this.storage[i]-this.n[i])*this.wOverLength[i]*dt, limit);
+      const storage = this.storage[i]*(i === closedCell ? Math.max(1, this.openLanes(i)/graph.cells[i].lanes) : 1);
+      this.receiving[i] = Math.min(Math.max(0, storage-this.n[i])*this.wOverLength[i]*dt, limit);
     }
     for (let p = 0; p < this.pairs.length; p += 2) {
       const from = this.pairs[p], to = this.pairs[p+1];
@@ -474,7 +486,7 @@ export class NetworkSimulation {
     let vehicles = 0, waiting = 0, jamLength = 0, outside = 0;
     for (let i = 0; i < this.n.length; i++) {
       const road = this.graph.cells[i], ratio = this.n[i] > EPS ? (this.n[i]-this.heavy[i])/this.n[i] : 1;
-      density[i] = this.n[i]/road.storage;
+      density[i] = this.n[i]/(road.storage*Math.max(1, this.openLanes(i)/road.lanes));
       const critical = this.capacity(i)/road.speed*road.length;
       load[i] = critical > EPS ? this.n[i]/critical : this.n[i] > EPS ? Infinity : 0;
       queue[i] = Math.max(0, this.n[i]-critical)*ratio;
