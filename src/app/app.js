@@ -111,7 +111,7 @@ function primaryCell(segmentId) {
 
 function renderMeasurementsOnly() {
   const hour = +$('time').value/60;
-  $('clock').textContent = clock(hour*3600);
+  $('clock').textContent = clock(+$('time').value*60);
   $('data-tag').textContent = `BASt ${bast.year} · Messwerte ohne Netzsimulation`;
   $('table-title').textContent = 'BASt-Messwerte · Netzberechnung ohne OSM nicht verfügbar';
   for (const id of ['flow', 'queue', 'over']) $(id).textContent = '—';
@@ -123,7 +123,7 @@ function renderMeasurementsOnly() {
 
 function render() {
   const hour = +$('time').value/60, weights = dayWeights(selectedDays), empirical = $('source').value === 'bast' && bast;
-  $('clock').textContent = clock(hour*3600);
+  $('clock').textContent = clock(+$('time').value*60);
   const label = dayLabel(selectedDays);
   $('results-title').textContent = `Simulationsergebnisse · ${selectedDays.size > 1 ? 'Durchschnitt ' : ''}${label}`;
   const manualMix = heavyShareOverride != null && closureCells.has($('bottleneck').value);
