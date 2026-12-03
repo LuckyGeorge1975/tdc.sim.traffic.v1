@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Worker} from 'node:worker_threads';
+import {buildFlowGraph, bindBoundaryDemand, NetworkSimulation} from './traffic-flow.js';
+import http from 'node:http';
+import {gzipSync} from 'node:zlib';
+import {packCheckpoints} from './prepared-data.js';
+
+const graph = buildFlowGraph(Array.from({length: 8}, (_, i) => ({id: String(i), fromNode: i, toNode: i+1,
+  length: 500, lanes: 1, kind: 'motorway', maxspeed: '100', road: 'A5'})));
+const detector = {id: 'sensor', segmentId: '4', profiles: {
+  weekday: Array.from({length: 24}, () => ({vehicles: 1200, heavyShare: .1})),
+  sunday: Array.from({length: 24}, () => ({vehicles: 200, heavyShare: .05})),
+}};
+
+async function workerFor(t, init = {}) {
+  const moduleUrl = new URL('./traffic-worker.js', import.meta.url).href;
+  const worker = new Worker(`
+    const {parentPort} = require('node:worker_threads');
+    globalThis.self = globalThis;
+    globalThis.postMessage = value => parentPort.postMessage(value);
+    parentPort.on('message', data => globalThis.onmessage({data}));
+    import(${JSON.stringify(moduleUrl)}).then(() => parentPort.postMessage({type:'loaded'}));
+  `, {eval: true});
+  t.after(() => worker.terminate());
+  const messages = [];
+  worker.on('message', message => messages.push(message));
+  const wait = predicate => new Promise((resolve, reject) => {
+    const existing = messages.find(predicate);
+    if (existing) { resolve(existing); return; }
+    const timer = setTimeout(() => { cleanup(); reject(Error('Worker did not reply')); }, 10000);
+    const listen = message => { if (predicate(message)) { cleanup(); resolve(message); } };
+    const error = value => { cleanup(); reject(value); };
+    const cleanup = () => { clearTimeout(timer); worker.off('message', listen); worker.off('error', error); };
+    worker.on('message', listen); worker.on('error', error);
+  });
+  await wait(message => message.type === 'loaded');
+  worker.postMessage({type: 'init', graph, detectors: {bast: [detector], synthetic: [detector]}, ...init});
+  await wait(message => message.type === 'ready');
+  const compute = async (id, seconds, extra = {}) => {
+    worker.postMessage({type: 'compute', id, seconds, source: 'bast', day: 'weekday', restriction: null, ...extra});
+    const reply = await wait(message => message.id === id && ['result', 'error'].includes(message.type));
+    assert.equal(reply.type, 'result', reply.message);
+    return reply.snapshot;
+  };
+  return {worker, messages, wait, compute};
+}
+
+test('worker seeking, context switches and replay preserve deterministic network results', async t => {
+  const {compute} = await workerFor(t);
+  const original = await compute(1, 1800);
+  await compute(2, 3600);
+  assert.deepEqual(await compute(3, 1800), original);
+  const holiday = await compute(4, 1800, {day: 'sunday'});
+  assert.ok(holiday.totals.generated < original.totals.generated);
+  assert.deepEqual(await compute(5, 1800), original);
+});
+
+test('worker cancels superseded calculations and returns the newest request', async t => {
+  const {worker, messages, wait} = await workerFor(t);
+  worker.postMessage({type: 'compute', id: 1, seconds: 86400, source: 'bast', day: 'weekday', restriction: null});
+  await wait(message => message.id === 1 && message.type === 'progress');
+  worker.postMessage({type: 'cancel'});
+  worker.postMessage({type: 'compute', id: 2, seconds: 0, source: 'bast', day: 'weekday', restriction: null});
+  const reply = await wait(message => message.id === 2 && message.type === 'result');
+  assert.equal(reply.snapshot.time, 0);
+  assert.equal(reply.snapshot.totals.vehicles, 0);
+  assert.ok(!messages.some(message => message.id === 1 && message.type === 'result'));
+});
+
+test('worker loads prepared minutes and resumes custom closures from the unchanged baseline', async t => {
+  const demand = bindBoundaryDemand(graph, [detector], 'weekday', 30000, {calibrate: true});
+  const sim = new NetworkSimulation(graph, demand), frames = [];
+  for (let m = 0; m < 60; m++) { sim.advanceTo(m*60); frames.push(sim.checkpoint()); }
+  const chunk = gzipSync(new Uint8Array(packCheckpoints(frames, graph.cells.length, graph.sources.length, 0)));
+  const server = http.createServer((req, res) => { res.writeHead(200); res.end(chunk); });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }));
+  const {compute, messages} = await workerFor(t, {demands: {'bast:weekday': demand}, baseline: {
+    baseUrl: `http://127.0.0.1:${server.address().port}/`, scenarios: {'bast:weekday': 'baseline'}}});
+  const expected = new NetworkSimulation(graph, demand); expected.restore(frames[30]);
+  assert.deepEqual(await compute(1, 1800), expected.snapshot());
+  assert.equal(messages.find(m => m.id === 1 && m.type === 'result').mode, 'precomputed');
+  const restriction = {cell: 4, closed: 1, start: 600, end: 1000};
+  const full = new NetworkSimulation(graph, demand, {restriction}); full.advanceTo(1200);
+  const actual = await compute(2, 1200, {restriction});
+  assert.ok(Math.abs(actual.totals.vehicles-full.snapshot().totals.vehicles) < 1e-8);
+  assert.deepEqual(await compute(3, 300), (() => { const s = new NetworkSimulation(graph, demand); s.restore(frames[5]); return s.snapshot(); })());
+});

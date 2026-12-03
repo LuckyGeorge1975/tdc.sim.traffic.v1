@@ -1,0 +1,7 @@
+__pycache__/
+/.playwright-mcp/
+/data/osm-cache/
+/data/prepared/
+/dist/
+/data/bast-cache/
+/data/geography-cache/

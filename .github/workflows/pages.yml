@@ -1,0 +1,85 @@
+name: Prepare and deploy Traffic Lab
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      refresh_data:
+        description: 'BASt und OSM vor dem Deploy neu importieren'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: traffic-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Import real data on demand
+        if: inputs.refresh_data
+        run: npm run import:data -- --refresh
+      - name: Verify JavaScript
+        run: npm test
+      - name: Verify importers
+        run: python -m unittest test_import_osm test_import_bast test_import_geography
+      - name: Restore matching prepared results
+        uses: actions/cache@v4
+        with:
+          path: data/prepared
+          key: traffic-prepared-v1-${{ hashFiles('data/network.json', 'data/bast.json', 'data/geography.json', 'prepare-data.mjs', 'prepared-data.js', 'network.js', 'bast.js', 'traffic-flow.js', 'model.js', 'map-interaction.js') }}
+      - name: Prepare minute results and build static site
+        run: npm run build
+      - name: Version successfully refreshed source data
+        if: inputs.refresh_data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/network.json data/bast.json data/geography.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh BASt and OSM traffic data"
+            git push origin HEAD:main
+          fi
+      - name: Retain imported source data for review and local reuse
+        if: inputs.refresh_data
+        uses: actions/upload-artifact@v4
+        with:
+          name: imported-traffic-data
+          path: |
+            data/network.json
+            data/bast.json
+            data/geography.json
+          retention-days: 30
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

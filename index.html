@@ -1,3 +1,86 @@
-<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Traffic Lab Rhein-Main</title><style>
-*{box-sizing:border-box}body{margin:0;background:#101b28;color:#e5edf5;font:15px system-ui}main{max-width:1180px;margin:auto;padding:24px}header{display:flex;justify-content:space-between;align-items:center;gap:12px}h1{font-size:42px;margin:6px 0}small,footer,p{color:#a7bacb}.tag{color:#ffd18b;border:1px solid #a87c40;padding:8px 12px;border-radius:20px}.panel,article{background:#192a3b;border:1px solid #304658;border-radius:12px;padding:18px;margin-top:16px}label{display:flex;justify-content:space-between;font-weight:bold}output{color:#65dac4;font-size:26px}input{width:100%;accent-color:#65dac4;margin:18px 0}.ticks,.legend{display:flex;justify-content:space-between;gap:8px;color:#a7bacb}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}strong{display:block;font-size:32px;color:#65dac4;margin:8px 0}svg{width:100%;background:#101d2b;border-radius:8px;margin-top:12px}table{width:100%;border-collapse:collapse}td,th{padding:10px;text-align:left;border-bottom:1px solid #304658;white-space:nowrap}th{color:#a7bacb}.scroll{overflow:auto}footer{margin:20px 0;line-height:1.6}@media(max-width:650px){main{padding:12px}.metrics{grid-template-columns:1fr}h1{font-size:30px}}
-</style><main><header><div><small>TRAFFIC LAB / V0.1</small><h1>Rhein-Main</h1><p>Autobahnverkehr · synthetischer Werktag</p></div><span class="tag">Unkalibriertes Modell</span></header><section class="panel"><label for="time">Tageszeit <output id="clock"></output></label><input id="time" type="range" min="0" max="1439" value="480"><div class="ticks"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:59</span></div></section><div class="metrics"><article>Abschnittsdurchsatz<strong id="flow"></strong><small>Fahrzeugpassagen/h, keine eindeutigen Fahrzeuge</small></article><article>Wartende Fahrzeuge<strong id="queue"></strong><small>Modellierte Punktwarteschlangen</small></article><article>Überlastete Richtungen<strong id="over"></strong><small>Nachfrage über Kapazität</small></article></div><section class="panel"><h2>Autobahnnetz <small>schematisch</small></h2><div class="legend"><span>🟢 frei</span><span>🟠 dicht</span><span>🔴 überlastet / Rückstau</span></div><svg id="map" viewBox="0 0 1000 680" role="img" aria-label="Schematisches Autobahnnetz"></svg><small>Je Fahrtrichtung eine Linie; Details beim Überfahren mit der Maus.</small></section><section class="panel"><h2>Abschnitte nach Auslastung</h2><div class="scroll"><table><thead><tr><th>Autobahn / Richtung</th><th>Lkw-Anteil</th><th>Nachfrage/h</th><th>Durchsatz/h</th><th>Wartend</th></tr></thead><tbody id="rows"></tbody></table></div></section><footer>Keine Echtzeitdaten. Geometrie, Fahrstreifenzahl, Tagesprofile, Verkehrsvolumen und Lkw-Anteile sind illustrative Annahmen, keine BASt-Messwerte. Unabhängige Richtungsabschnitte ohne Fahrzeugrouting oder Rückstauübertragung.</footer></main><script type="module" src="app.js"></script></html>
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23192a3b'/%3E%3Cpath d='M10 28L14 4M22 28L18 4M16 8V13M16 19V24' stroke='%2365dac4' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+<title>Traffic Lab Rhein-Main</title>
+</head>
+<body>
+<div id="local-file-help" role="alert" hidden style="padding:24px;background:#573b12;color:white;font:16px system-ui;line-height:1.6">
+  <strong>Bitte über einen Webserver öffnen.</strong> Direkt aus dem Explorer kann der Browser die Karte und Verkehrsdaten nicht laden.
+  Im Projektordner einmal <code>npm run prepare</code>, dann <code>npm start</code> ausführen und
+  <a href="http://127.0.0.1:8000" style="color:white">http://127.0.0.1:8000</a> öffnen.
+</div>
+<script>if(location.protocol==='file:')document.getElementById('local-file-help').hidden=false;</script>
+<noscript><p>Bitte JavaScript aktivieren, um Karte und Simulation zu verwenden.</p></noscript>
+<header class="app-header">
+  <div class="brand"><small>TRAFFIC LAB / V0.6.0</small><h1>Rhein-Main</h1></div>
+  <p id="subtitle" class="visually-hidden">Autobahnverkehr · lade Verkehrsdaten …</p>
+  <span class="tag" id="data-tag">Lade BASt-Daten …</span>
+</header>
+<main>
+  <section class="timeline" aria-label="Tageszeit der Simulation">
+    <label for="time">Tageszeit <output id="clock">08:00</output></label>
+    <input id="time" type="range" min="0" max="1439" value="480">
+    <div class="ticks"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:59</span></div>
+    <div class="timeline-status"><p id="compute-status" role="status">Bereite die Netzsimulation vor …</p><progress id="sim-progress" max="100" value="0" aria-label="Fortschritt der Netzsimulation" hidden></progress></div>
+  </section>
+  <section class="map-workspace" aria-label="Karte und Optionen">
+    <canvas id="map" width="1000" height="650" aria-label="Topografische Orientierungskarte Rhein-Main mit Autobahnverkehr, Flüssen, Wäldern, Orten und Höhenpunkten"></canvas>
+    <div class="map-tools" aria-label="Kartenansicht">
+      <button id="zoom-in" type="button" aria-label="Karte vergrößern" title="Vergrößern">+</button>
+      <button id="zoom-out" type="button" aria-label="Karte verkleinern" title="Verkleinern">−</button>
+      <button id="reset-view" type="button" aria-label="Gesamtes Rhein-Main-Gebiet anzeigen">Gesamtes Gebiet</button>
+    </div>
+    <button id="toggle-options" class="toggle-options" type="button" aria-controls="options-panel" aria-expanded="true">Ausblenden ›</button>
+    <aside id="options-panel" class="options-panel" aria-labelledby="options-title">
+      <h2 id="options-title">Optionen</h2>
+      <div class="option-fields">
+        <div class="field"><label for="source">Verkehrsdaten</label><select id="source"><option value="bast">BASt · historische Stundenmittel</option><option value="synthetic">Synthetische Vergleichsprofile</option></select></div>
+        <div class="field"><label for="day">Tagtyp</label><select id="day"><option value="weekday">Mo–Fr ohne Feiertage</option><option value="saturday">Samstag ohne Feiertage</option><option value="sunday">Sonn- und Feiertage</option></select></div>
+        <div class="field"><label for="bottleneck">Engstellenabschnitt</label><select id="bottleneck"><option value="">Keine zusätzliche Sperrung</option></select></div>
+        <div class="field"><label for="closed-lanes">Gesperrte Fahrstreifen</label><select id="closed-lanes" disabled><option value="1">1 Fahrstreifen</option><option value="2">2 Fahrstreifen</option><option value="all">Alle Fahrstreifen</option></select></div>
+        <div class="time-pair">
+          <div class="field"><label for="closure-start">Sperrbeginn</label><input id="closure-start" type="time" value="07:00" disabled></div>
+          <div class="field"><label for="closure-end">Sperrende</label><input id="closure-end" type="time" value="09:00" disabled></div>
+        </div>
+        <div class="map-layers"><h3>Kartengrundlage</h3><label class="checkbox-label" for="show-geography"><input id="show-geography" type="checkbox" checked> Geografische Orientierung</label><p id="geography-status" role="status">Lade Orte und Landschaft …</p></div>
+      </div>
+    </aside>
+    <div class="north" aria-label="Norden ist oben">N ↑</div>
+    <div class="map-scale"><span id="scale-label"></span><div id="scale-line"></div></div>
+    <div class="map-legend" aria-label="Verkehrslegende"><span><i class="dot free"></i>frei</span><span><i class="dot busy"></i>hohe Dichte</span><span><i class="dot jam"></i>Rückstau</span><span><i class="dot closed"></i>Engstelle</span><span><i class="dot unknown"></i>ohne Zuflussprofil</span></div>
+  </section>
+  <div class="map-caption"><span>Autobahn anklicken: Engstelle wählen · Mausrad: Zoom bis 12× · Ziehen: Verschieben · <a href="#results-title">Zu den Simulationsergebnissen ↓</a></span><span>Geodaten: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors · ODbL</a></span></div>
+  <section class="results" aria-labelledby="results-title">
+    <h2 id="results-title">Simulationsergebnisse</h2>
+    <div class="metrics">
+      <article>Fahrzeuge im Netz<strong id="flow">—</strong><small>Modellierter Bestand ohne Mehrfachzählung</small></article>
+      <article>Wartende Fahrzeuge<strong id="queue">—</strong><small id="coverage-label">Im Netz und vor den Netzeinfahrten</small></article>
+      <article>Strecke mit Rückstau<strong id="over">—</strong><small>Summe der gestauten Richtungsabschnitte</small></article>
+    </div>
+    <section class="panel">
+      <h2 id="table-title">BASt-Zählstellen</h2>
+      <p id="quality"></p>
+      <div class="scroll"><table>
+        <thead><tr><th>Autobahn / Zählstelle / Richtung</th><th>Schwerverkehr</th><th id="input-heading">Messmittel/h</th><th>Netzabfluss/h</th><th>Stauanteil im Abschnitt</th><th id="sample-heading">Gültige Stunden</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table></div>
+    </section>
+    <details class="panel diagnostics"><summary>Datengrundlage und Fahrzeugbilanz</summary><p id="status" role="status">Lade OSM- und BASt-Daten …</p><p id="balance"></p><p id="station-legend">Hellblaue Punkte: zugeordnete Zählstelle mit Messwert. Gelbe Punkte: Messwert oder Zuordnung fehlt.</p></details>
+    <footer><details class="panel"><summary>Modellannahmen und Quellen</summary>
+
+    <p>Verkehrsmengen: <a href="https://www.bast.de/DE/Themen/Digitales/HF_1/Massnahmen/verkehrszaehlung/Stundenwerte.html">Bundesanstalt für Straßen- und Verkehrswesen (BASt)</a>, bearbeitet zu Stundenmitteln nach Tagtyp, <a href="https://creativecommons.org/licenses/by/4.0/deed.de">CC BY 4.0</a>. Historische Jahresprofile, keine Echtzeitdaten. Feiertage folgen der Kennzeichnung im BASt-Datensatz.</p>
+    <p>Ein makroskopisches Netzmodell reicht Fahrzeuge über dieselben OSM-Knoten weiter. Begrenzter Stauraum und eine rückwärts laufende Stauwelle begrenzen den Zufluss davorliegender Abschnitte. Zusammenführungen teilen die Aufnahmekapazität; blockierte Abbiegeäste können im FIFO-Modell auch den übrigen Zufluss bremsen. Pkw und Schwerverkehr bleiben in der Fahrzeugbilanz erhalten.</p>
+    <p>Gemessene Stundenzahlen schätzen gemeinsam die Netzeinfahrten, damit aufeinanderfolgende Messstellen nicht jeweils als voller zusätzlicher Zufluss zählen. Die Anpassung verwendet die freie Verkehrsverteilung; interne Zählstellen erzeugen keine Fahrzeuge. Abbiegeanteile sind Annahmen: bei Hauptfahrbahn und Rampe 90 % / 10 %, sonst nach Kapazität. Fehlende Randzuflüsse werden mit 0 angesetzt und ausgewiesen. Es gibt keine Quell-Ziel-Matrix oder individuelle Routenwahl; dies ist keine kalibrierte Vorhersage realer Staus.</p>
+    <p>Parameter: maximal 2.000 Pkw-Einheiten je Fahrstreifen und Stunde, Staudichte 150 Pkw-Einheiten/km/Fahrstreifen, Stauwelle 15 km/h. Schwerverkehr zählt doppelt; fehlender Schwerverkehrsanteil wird mit 15 % angenommen. Fehlende Fahrstreifen: Hauptfahrbahn 2, Rampe 1. Ohne numerisches Tempolimit: Hauptfahrbahn 130, Rampe 60 km/h; höhere Limits werden auf 130 begrenzt.</p>
+    <p>Rechenabschnitte sind höchstens etwa 500 m lang; die schmalste Stelle bestimmt ihre Kapazität und ihren Stauraum. Eine gewählte Sperrung gilt für den gesamten zugeordneten Rechenabschnitt. Die Staustrecke summiert Abschnitte oberhalb kritischer Dichte; der Stauanteil zählt den Fahrzeugüberschuss über dieser Dichte. Netzabfluss ist das Mittel der letzten Simulationsminute. Jede Berechnung startet um 00:00 mit leerem Netz; ein Tageswechsel wird nicht fortgeschrieben. Quellenzuordnung und Fahrtrichtung sind automatisch, nicht durchgehend manuell verifiziert.</p>
+
+    </details></footer>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
