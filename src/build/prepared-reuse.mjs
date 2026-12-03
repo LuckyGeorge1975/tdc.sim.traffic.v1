@@ -1,0 +1,32 @@
+import {readdir, rm} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+export const serialize = value => JSON.stringify(value,(_,v) => ArrayBuffer.isView(v) ? Array.from(v) : v);
+// v0.9.0 predates engineId. Its published recipe pins this exact solver/format.
+const legacyEngines = {'50c5a1b6b8365b5f6028':'df7fdbec18dce7a510ef69ddf610d0fc0e93f5038dc2860d086a8a41cc3e097d'};
+
+export function compatiblePreparation(previous, next, engineId, key) {
+  const {manifest, data} = previous || {};
+  return !!(manifest && data && manifest.version === next.version && data.version === next.version
+    && (manifest.engineId ?? legacyEngines[manifest.id]) === engineId
+    && data.demands[key] && next.demands[key]
+    && serialize(data.graph) === serialize(next.graph)
+    && serialize(data.demands[key]) === serialize(next.demands[key]));
+}
+
+// Only derived files under data/prepared are removed, after manifest publication.
+export async function prunePrepared(output, manifest) {
+  if (!/^[a-f0-9]{20}$/.test(manifest.id)) throw Error('Ungültiger Vorbereitungsordner.');
+  const root = path.resolve(fileURLToPath(output)), active = path.resolve(root,manifest.id);
+  const remove = async (parent, entry) => {
+    const target = path.resolve(parent,entry.name);
+    if (path.dirname(target) !== parent || !target.startsWith(root+path.sep)) throw Error('Cachepfad außerhalb der Vorbereitung.');
+    await rm(target,{recursive:entry.isDirectory(),force:true});
+  };
+  for (const entry of await readdir(root,{withFileTypes:true}))
+    if (!['manifest.json',manifest.id].includes(entry.name)) await remove(root,entry);
+  const keep = new Set(manifest.files.map(file => path.basename(file)));
+  for (const entry of await readdir(active,{withFileTypes:true}))
+    if (!keep.has(entry.name)) await remove(active,entry);
+}

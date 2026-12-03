@@ -40,7 +40,7 @@ async function workerFor(t, init = {}) {
     worker.on('message', listen); worker.on('error', error);
   });
   await wait(message => message.type === 'loaded');
-  worker.postMessage({type: 'init', graph, detectors: {bast: [detector], synthetic: [detector]}, ...init});
+  worker.postMessage({type: 'init', graph, detectors: {bast: [detector]}, ...init});
   await wait(message => message.type === 'ready');
   const compute = async (id, seconds, extra = {}) => {
     worker.postMessage({type: 'compute', id, seconds, source: 'bast', day: 'weekday', restriction: null, ...extra});

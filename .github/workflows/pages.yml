@@ -42,8 +42,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: data/prepared
-          key: traffic-prepared-v2-${{ hashFiles('data/network.json', 'data/bast.json', 'src/build/preparation-config.js', 'src/data/prepared-data.js', 'src/simulation/network.js', 'src/data/bast.js', 'src/simulation/traffic-flow.js', 'src/simulation/model.js') }}-${{ hashFiles('src/build/prepare-runtime.mjs') }}
-          restore-keys: traffic-prepared-v2-${{ hashFiles('data/network.json', 'data/bast.json', 'src/build/preparation-config.js', 'src/data/prepared-data.js', 'src/simulation/network.js', 'src/data/bast.js', 'src/simulation/traffic-flow.js', 'src/simulation/model.js') }}-
+          key: traffic-prepared-v2-${{ hashFiles('data/network.json', 'data/bast.json', 'src/build/preparation-config.js', 'src/data/prepared-data.js', 'src/simulation/network.js', 'src/data/bast.js', 'src/simulation/traffic-flow.js') }}-${{ hashFiles('src/build/prepare-runtime.mjs', 'src/build/prepared-reuse.mjs') }}
+          restore-keys: |
+            traffic-prepared-v2-${{ hashFiles('data/network.json', 'data/bast.json', 'src/build/preparation-config.js', 'src/data/prepared-data.js', 'src/simulation/network.js', 'src/data/bast.js', 'src/simulation/traffic-flow.js') }}-
+            traffic-prepared-v2-
       - name: Prepare minute results and build static site
         run: npm run build
       - name: Version successfully refreshed source data

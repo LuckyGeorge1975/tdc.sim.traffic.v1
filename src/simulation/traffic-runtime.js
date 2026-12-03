@@ -11,8 +11,8 @@ function normalized(request) {
   const restriction = request.restriction ? {...request.restriction} : null;
   if (restriction && restriction.strategy !== 'late') { restriction.mergeDelay = 0; restriction.side = 'left'; }
   if (restriction && restriction.strategy !== 'early') restriction.earlyZoneMeters = 0;
-  const day = request.source === 'synthetic' ? 'weekday' : request.day;
-  return {...request,day,restriction};
+  if (request.source != null && request.source !== 'bast') throw Error('Nur BASt-Verkehrsdaten werden unterstützt.');
+  return {...request,source:'bast',restriction};
 }
 function contextFor(request) {
   if (request.heavyShare != null && (!Number.isFinite(request.heavyShare) || request.heavyShare < 0 || request.heavyShare > 1)) throw Error('Ungültiger LKW-Anteil.');
@@ -115,7 +115,7 @@ async function average(request, token) {
   const days = request.days || [{day:request.day,weight:1}];
   if (!days.length || days.some(d => !['weekday','saturday','sunday'].includes(d.day) || !Number.isFinite(d.weight) || d.weight <= 0)) throw Error('Ungültige Tagesauswahl.');
   const combined = new Map();
-  for (const day of days) { const key = request.source === 'synthetic' ? 'weekday' : day.day; combined.set(key,(combined.get(key)||0)+day.weight); }
+  for (const day of days) combined.set(day.day,(combined.get(day.day)||0)+day.weight);
   const total = [...combined.values()].reduce((a,b) => a+b,0), entries = [];
   for (const [day,weight] of combined) {
     const result = await calculate({...request,day},token); if (!result) return null;

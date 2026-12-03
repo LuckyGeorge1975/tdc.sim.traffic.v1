@@ -86,7 +86,7 @@ function focusSelectedSection() {
 
 function draw() {
   const hour = +$('time').value/60, weights = dayWeights(selectedDays);
-  const markers = $('source').value !== 'bast' ? [] : stations.map(station => ({...station,
+  const markers = stations.map(station => ({...station,
     available: station.directions.some(d => {
       const direction = directions.get(`${station.id}-R${d.direction}`);
       return direction?.segmentId && meanObservation(direction, weights, hour)?.vehicles != null;
@@ -124,15 +124,15 @@ function renderMeasurementsOnly() {
 }
 
 function render() {
-  const hour = +$('time').value/60, weights = dayWeights(selectedDays), empirical = $('source').value === 'bast' && bast;
+  const hour = +$('time').value/60, weights = dayWeights(selectedDays);
   $('clock').textContent = clock(+$('time').value*60);
   const label = dayLabel(selectedDays);
   $('results-title').textContent = `Simulationsergebnisse · ${selectedDays.size > 1 ? 'Durchschnitt ' : ''}${label}`;
   const manualMix = heavyShareOverride != null && closureCells.has($('bottleneck').value);
-  $('data-tag').textContent = (empirical ? `BASt ${bast.year} · Netzsimulation` : 'Synthetische Netzsimulation')
+  $('data-tag').textContent = `BASt ${bast.year} · Netzsimulation`
     + (manualMix ? ` · LKW ${Math.round(heavyShareOverride*100)} % (Szenario)` : '');
   $('subtitle').textContent = 'Autobahnverkehr · Verkehrsströme und Rückstau im verbundenen Netz';
-  $('station-legend').hidden = !empirical;
+  $('station-legend').hidden = false;
   updateScenarioControls();
   updateSectionView();
   if (!snapshot) {
@@ -166,41 +166,29 @@ function render() {
     $('status').textContent += ` Randzuflüsse gemeinsam angenähert; Abweichung der freien Verkehrsverteilung zu Messwerten: ${error == null ? 'unbekannt' : decimal.format(error*100)+' %'}.`;
   }
   const rows = [];
-  if (empirical) {
-    $('table-title').textContent = 'BASt-Messwerte und Netzsimulation';
-    $('input-heading').textContent = 'Messmittel/h'; $('sample-heading').textContent = 'Gültige Stunden';
-    const values = [...directions.values()].map(direction => ({direction, cell: primaryCell(direction.segmentId),
-      observation: meanObservation(direction, weights, hour)}));
-    values.sort((a, b) => (snapshot.queue[b.cell] ?? -1)-(snapshot.queue[a.cell] ?? -1) || a.direction.id.localeCompare(b.direction.id));
-    for (const {direction, observation, cell} of values) {
-      const heavy = observation?.heavyShare;
-      rows.push(appendRow([
-        `${direction.road} · ${direction.name} → ${direction.destination || direction.compass} (R${direction.direction})`,
-        heavy == null ? '—' : `${format(100*heavy)} % ${observation.heavyMethod === 'sv' ? 'SV' : 'Lkw-Gr.'}`,
-        format(observation?.vehicles), format(cell === undefined ? null : snapshot.flow[cell]),
-        format(cell === undefined ? null : snapshot.queue[cell]), format(observation?.samples ?? 0),
-      ], `${direction.stationId} · ${cell === undefined ? 'keine Netzzuordnung' : 'Rechenabschnitt '+(cell+1)} · `
-        + `Schwerverkehr aus ${format(observation?.heavySamples ?? 0)} gepaarten Stunden. `
-        + 'Modellabfluss: letzte Simulationsminute. Stauanteil: Fahrzeuge oberhalb kritischer Dichte im zugeordneten Abschnitt.'));
-    }
-    $('quality').textContent = `Tagesauswahl: ${label}. ${format(stations.length)} Zählstellen · `
-      + `${values.filter(v => v.observation?.vehicles != null).length}/${values.length} Richtungen mit Messwert für diese Stunde. `
-      + `Messmittel: Stunde ab ${clock(Math.floor(hour)*3600)}; Netzabfluss: letzte Minute vor ${clock(hour*3600)}. `
-      + 'Messungen werden mit dem weitergereichten Netzverkehr verglichen; interne Zählstellen erzeugen keine zusätzlichen Fahrzeuge. '
-      + 'Abweichungen zeigen auch die vereinfachten Randzuflüsse und Abbiegeanteile. „—“ bedeutet fehlende Messdaten.';
-    if (manualMix) $('quality').textContent += ` Modell-LKW-Anteil manuell: ${Math.round(heavyShareOverride*100)} %. Die Messwertspalten bleiben unverändert.`;
-  } else {
-    $('table-title').textContent = 'Netzabschnitte nach Rückstau · erste 100';
-    $('input-heading').textContent = 'Fahrzeuge'; $('sample-heading').textContent = 'Belegung';
-    const cells = graph.cells.filter(c => snapshot.supported?.[c.id] || snapshot.contents[c.id] > 1e-8)
-      .sort((a, b) => snapshot.queue[b.id]-snapshot.queue[a.id] || snapshot.load[b.id]-snapshot.load[a.id]).slice(0, 100);
-    for (const cell of cells) {
-      const n = snapshot.contents[cell.id], heavy = snapshot.heavy[cell.id], vehicles = n-heavy;
-      rows.push(appendRow([`${cell.road || 'Rampe'} · Abschnitt ${cell.id+1}`, vehicles > 0 ? `${format(100*heavy/vehicles)} %` : '—',
-        format(vehicles), format(snapshot.flow[cell.id]), format(snapshot.queue[cell.id]), `${format(100*snapshot.density[cell.id])} %`]));
-    }
-    $('quality').textContent = 'Synthetische Profile schätzen ausschließlich die Netzeinfahrten. Die weitere Verteilung und Staubildung berechnet das verbundene Netzmodell.';
+  $('table-title').textContent = 'BASt-Messwerte und Netzsimulation';
+  $('input-heading').textContent = 'Messmittel/h'; $('sample-heading').textContent = 'Gültige Stunden';
+  const values = [...directions.values()].map(direction => ({direction, cell: primaryCell(direction.segmentId),
+    observation: meanObservation(direction, weights, hour)}));
+  values.sort((a, b) => (snapshot.queue[b.cell] ?? -1)-(snapshot.queue[a.cell] ?? -1) || a.direction.id.localeCompare(b.direction.id));
+  for (const {direction, observation, cell} of values) {
+    const heavy = observation?.heavyShare;
+    rows.push(appendRow([
+      `${direction.road} · ${direction.name} → ${direction.destination || direction.compass} (R${direction.direction})`,
+      heavy == null ? '—' : `${format(100*heavy)} % ${observation.heavyMethod === 'sv' ? 'SV' : 'Lkw-Gr.'}`,
+      format(observation?.vehicles), format(cell === undefined ? null : snapshot.flow[cell]),
+      format(cell === undefined ? null : snapshot.queue[cell]), format(observation?.samples ?? 0),
+    ], `${direction.stationId} · ${cell === undefined ? 'keine Netzzuordnung' : 'Rechenabschnitt '+(cell+1)} · `
+      + `Schwerverkehr aus ${format(observation?.heavySamples ?? 0)} gepaarten Stunden. `
+      + 'Modellabfluss: letzte Simulationsminute. Stauanteil: Fahrzeuge oberhalb kritischer Dichte im zugeordneten Abschnitt.'));
   }
+  $('quality').textContent = `Tagesauswahl: ${label}. ${format(stations.length)} Zählstellen · `
+    + `${values.filter(v => v.observation?.vehicles != null).length}/${values.length} Richtungen mit Messwert für diese Stunde. `
+    + `Messmittel: Stunde ab ${clock(Math.floor(hour)*3600)}; Netzabfluss: letzte Minute vor ${clock(hour*3600)}. `
+    + 'Messungen werden mit dem weitergereichten Netzverkehr verglichen; interne Zählstellen erzeugen keine zusätzlichen Fahrzeuge. '
+    + 'Abweichungen zeigen auch die vereinfachten Randzuflüsse und Abbiegeanteile. „—“ bedeutet fehlende Messdaten.';
+  if (manualMix) $('quality').textContent += ` Modell-LKW-Anteil manuell: ${Math.round(heavyShareOverride*100)} %. Die Messwertspalten bleiben unverändert.`;
+
   $('rows').replaceChildren(...rows);
   draw();
 }
@@ -355,10 +343,10 @@ function requestSimulation() {
   $('sim-progress').hidden = false; $('sim-progress').value = 0;
   $('status').textContent = 'Berechnung mit Fahrzeugerhaltung und begrenztem Stauraum. Karte und Tabelle werden danach aktualisiert.';
   debounce = setTimeout(() => worker.postMessage({type: 'compute', id,
-    seconds: +$('time').value*60, source: $('source').value, days: dayWeights(selectedDays), restriction: activeRestriction, heavyShare}), 100);
+    seconds: +$('time').value*60, source: 'bast', days: dayWeights(selectedDays), restriction: activeRestriction, heavyShare}), 100);
 }
 
-for (const id of ['time','source','open-lanes','closure-start','closure-end','merge-delay','work-length','early-length','work-speed','capacity-drop','lane-capacity']) $(id).addEventListener('input',requestSimulation);
+for (const id of ['time','open-lanes','closure-start','closure-end','merge-delay','work-length','early-length','work-speed','capacity-drop','lane-capacity']) $(id).addEventListener('input',requestSimulation);
 $('bottleneck').addEventListener('input', () => { focusSelectedSection(); requestSimulation(); });
 $('open-lanes').addEventListener('click', event => {
   const button = event.target.closest('button[data-open]');
@@ -401,7 +389,7 @@ $('calculate-band').addEventListener('click', () => {
   catch(error) { $('compute-status').textContent = error.message; return; }
   clearTimeout(debounce); worker.postMessage({type:'cancel'});
   const id = ++requestId; $('sim-progress').hidden = false; $('band-results').hidden = true;
-  worker.postMessage({type:'band',id,seconds:+$('time').value*60,source:$('source').value,days:dayWeights(selectedDays),restriction:activeRestriction,heavyShare:heavyShareOverride});
+  worker.postMessage({type:'band',id,seconds:+$('time').value*60,source:'bast',days:dayWeights(selectedDays),restriction:activeRestriction,heavyShare:heavyShareOverride});
 });
 $('visualize').addEventListener('click', () => { $('merge-dialog').showModal(); updateSectionView(); mergeView.start(); });
 $('close-merge').addEventListener('click', () => $('merge-dialog').close());
@@ -436,7 +424,6 @@ try {
   net = data.segments; graph = data.graph; sections = new Map(data.sections);
   bast = data.bast; stations = bast.stations; networkStamp = data.networkStamp;
   directions = new Map(data.directions.map(direction => [direction.id, direction]));
-  $('source').value = 'bast';
   mapView.setNetwork(net);
   if (!net.length) throw Error(loadingError);
   const choices = [...directions.values()].filter(d => primaryCell(d.segmentId) !== undefined)
