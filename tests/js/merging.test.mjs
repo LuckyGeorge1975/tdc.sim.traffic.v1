@@ -97,6 +97,9 @@ test('a scene opened during calculation initializes from the finished scenario i
   view.clock=12;const original=view.queues[0][0];
   view.setData({...data,pending:false,time:3660,vehicles:132,waiting:124});
   assert.equal(view.clock,12);assert.equal(view.queues[0][0],original);
+  view.setData({...data,pending:true,time:7200,vehicles:132,waiting:124});
+  view.setData({...data,pending:false,time:7200,vehicles:7,waiting:0});
+  assert.equal(view.clock,0);assert.equal(view.queues.flat().length,7);
 });
 
 test('lane display speeds differ in free traffic, respect limits and slow down for congestion',()=>{

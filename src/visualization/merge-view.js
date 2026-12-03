@@ -17,8 +17,10 @@ export class MergeView {
     this.data = data;
     this.canvas.style.height = Math.min(410, Math.max(210, data.maximum*52+56))+'px';
     const signature = JSON.stringify([data.id,data.maximum,data.approach,data.open,data.kind,data.side,data.shift,data.strategy,data.compositionKey]);
+    const changedStock = previous?.pending && !data.pending && ['vehicles','waiting'].some(key =>
+      Math.abs((data[key] || 0)-(previous[key] || 0)) > Math.max(10,(previous[key] || 0)*.5));
     if (signature !== this.signature) { this.signature = signature; this.awaitingScenario = Boolean(data.pending); this.reset(); }
-    else if (this.awaitingScenario && !data.pending) { this.awaitingScenario = false; this.reset(); }
+    else if (!data.pending && (this.awaitingScenario || changedStock)) { this.awaitingScenario = false; this.reset(); }
     else {
       this.mix = laneComposition(this.approach,data.heavyShare);
       if (!data.pending && (previous?.time !== data.time || previous?.vehicles !== data.vehicles)) this.reconcileStock();
