@@ -3,6 +3,21 @@
 const EPS = 1e-10;
 const normalizedRoad = road => road.replace(/\s/g, '');
 
+// Reduced service-time scenario, not an empirically calibrated capacity multiplier.
+// A merging vehicle can cross several staggered drops; trucks occupy two PCE.
+export function mergeDischarge({nominal, approach, open, occupancy, critical, heavyShare, side = 'left', delay = 1}) {
+  if (!open || open >= approach || !delay || occupancy <= critical) return nominal;
+  const pressure = Math.min(1, (occupancy/critical-1)/.5);
+  let events = 0;
+  for (let lane = 0; lane < approach; lane++) {
+    const changes = side === 'left' ? Math.max(0, approach-open-lane) : Math.max(0, lane-open+1);
+    const trucks = Math.max(0, Math.min(1, heavyShare*approach-(approach-1-lane)));
+    events += changes*(1+trucks)/approach;
+  }
+  // Parallel open lanes supply open seconds of service per elapsed second.
+  return open*(1+heavyShare)/(open*(1+heavyShare)/nominal+pressure*delay*events);
+}
+
 function speedOf(segment) {
   const text = String(segment.maxspeed ?? '');
   const value = /^\d+(?:\.\d+)?(?:\s*mph)?$/.test(text) ? parseFloat(text)*(text.includes('mph') ? 1.609344 : 1) : null;
@@ -302,6 +317,8 @@ export class NetworkSimulation {
         ? !Number.isInteger(restriction.open) || restriction.open < 0 || restriction.open > (graph.cells[restriction.cell].maxLanes ?? graph.cells[restriction.cell].lanes)
         : !Number.isFinite(restriction.closed) || restriction.closed < 0)
       || (restriction.strategy !== undefined && !['early', 'late', 'zipper'].includes(restriction.strategy))
+      || (restriction.side !== undefined && !['left', 'right'].includes(restriction.side))
+      || (restriction.mergeDelay !== undefined && (!Number.isFinite(restriction.mergeDelay) || restriction.mergeDelay < 0 || restriction.mergeDelay > 3))
       || (restriction.approach !== undefined && (!Number.isInteger(restriction.approach)
         || restriction.approach < graph.cells[restriction.cell].lanes
         || restriction.approach > (graph.cells[restriction.cell].maxLanes ?? graph.cells[restriction.cell].lanes)
@@ -353,6 +370,16 @@ export class NetworkSimulation {
   }
 
   capacity(cell, time = this.time) {
+    const nominal = this.nominalCapacity(cell, time), restriction = this.restriction;
+    if (!restriction || restriction.strategy !== 'late' || restriction.cell !== cell || time < restriction.start || time >= restriction.end) return nominal;
+    const road = this.graph.cells[cell], vehicles = this.n[cell]-this.heavy[cell];
+    return mergeDischarge({nominal, approach: this.approachLanes(cell, time), open: this.openLanes(cell, time),
+      occupancy: this.n[cell], critical: nominal/road.speed*road.length,
+      heavyShare: vehicles > EPS ? this.heavy[cell]/vehicles : 0,
+      side: restriction.side ?? 'left', delay: restriction.mergeDelay ?? 1});
+  }
+
+  nominalCapacity(cell, time = this.time) {
     const road = this.graph.cells[cell], restriction = this.restriction;
     return restriction && restriction.cell === cell && time >= restriction.start && time < restriction.end
       ? road.capacity*this.openLanes(cell, time)/road.lanes : road.capacity;
@@ -512,7 +539,9 @@ export class NetworkSimulation {
     for (let i = 0; i < this.n.length; i++) {
       const road = this.graph.cells[i], ratio = this.n[i] > EPS ? (this.n[i]-this.heavy[i])/this.n[i] : 1;
       density[i] = this.n[i]/this.availableStorage(i);
-      const critical = this.capacity(i)/road.speed*road.length;
+      // Keep the density threshold common to all strategies; do not inflate the
+      // reported queue merely by lowering the late-merge discharge rate.
+      const critical = this.nominalCapacity(i)/road.speed*road.length;
       load[i] = critical > EPS ? this.n[i]/critical : this.n[i] > EPS ? Infinity : 0;
       queue[i] = Math.max(0, this.n[i]-critical)*ratio;
       flow[i] = this.minuteSeconds > EPS ? this.minuteOut[i]/this.minuteSeconds*3600 : this.lastOut[i]*60;

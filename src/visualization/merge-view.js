@@ -69,6 +69,21 @@ export class MergeView {
     this.clock += dt;
     const rate = Math.max(0, d.flow || 0)/3600;
     const desired = Math.max(1, Math.min(d.freeSpeed, d.speed > 0 ? d.speed*1.5 : d.freeSpeed));
+    const coordinated = new Map();
+    if (d.strategy === 'zipper') for (const stage of this.stages) {
+      const fronts = [stage.closing, stage.continuing].map(lane => ({lane,
+        vehicle: this.queues[lane].find(v => this.nextStage(v, lane) === stage)})).filter(item => item.vehicle);
+      if (fronts.length !== 2) continue;
+      fronts.sort((a,b) => a.lane-b.lane);
+      const firstLane = chooseMergeOrigin('zipper', fronts.map(item => item.lane), {continuing: stage.continuing, last: this.turn[stage.index]});
+      const first = fronts.find(item => item.lane === firstLane).vehicle;
+      const headway = Math.max(1, (first.truck ? 2 : 1)/(rate*(stage.index+2)/this.approach || 1));
+      const arrival = Math.max(.1, (stage.gate-first.x-first.length/2)/desired);
+      for (const {lane, vehicle} of fronts) {
+        const distance = stage.gate-vehicle.x-vehicle.length/2;
+        if (distance > 0 && distance < this.length*.25) coordinated.set(vehicle, Math.min(desired, distance/(arrival+(lane === firstLane ? 0 : headway))));
+      }
+    }
     for (let lane = 0; lane < this.approach; lane++) {
       const queue = this.queues[lane]; this.arrivals[lane] += rate*dt/this.approach;
       if (this.arrivals[lane] >= 1 && queue.length < 36 && (!queue.length || queue.at(-1).x > 5)) {
@@ -81,7 +96,7 @@ export class MergeView {
         const movingFront = this.moving.filter(other => (other.target === lane || other.from === lane) && other.x > v.x)
           .reduce((nearest, other) => Math.min(nearest, other.x-other.length/2-3), Infinity);
         const limit = Math.min(end, movingFront, gate-1)-v.length/2;
-        v.v = Math.max(0, Math.min(desired, v.v+(v.truck ? .8 : 1.5)*dt, (limit-v.x)/dt));
+        v.v = Math.max(0, Math.min(coordinated.get(v) ?? desired, v.v+(v.truck ? .8 : 1.5)*dt, (limit-v.x)/dt));
         v.x += v.v*dt; end = v.x-v.length/2-3;
       }
     }
@@ -96,12 +111,15 @@ export class MergeView {
       const from = chooseMergeOrigin(d.strategy, candidates, {continuing, last: this.turn[index],
         burst: this.burst[index], born: lane => waiting.get(lane).born});
       const v = waiting.get(from), cost = v.truck ? 2 : 1;
+      const braking = d.strategy === 'late' && from === closing && d.speed < d.freeSpeed*.8;
+      if (braking) { v.readySince ??= this.clock; if (this.clock-v.readySince < (d.mergeDelay ?? 1)*cost) continue; }
       const downstream = [...this.queues[continuing], ...this.moving.filter(other => other.target === continuing || other.from === continuing)];
       const clear = downstream.filter(other => other !== v && other.x >= gate).every(other => other.x-other.length/2 > gate+v.length+4);
       if (clear && this.tokens[index] >= cost) {
         this.tokens[index] -= cost; this.queues[from].splice(this.queues[from].indexOf(v), 1);
         this.turn[index] = from; this.burst[index] = from === continuing ? this.burst[index]+1 : 0;
-        this.moving.push({...v, from, target: continuing, passed: index, gate, end: stage.end, x: gate, v: Math.min(desired, 5)});
+        this.moving.push({...v, readySince: undefined, from, target: continuing, passed: index, gate, end: stage.end, x: gate,
+          v: braking ? 0 : Math.min(desired, d.strategy === 'zipper' ? v.v : 5)});
       }
     }
     this.moving.sort((a, b) => b.x-a.x);

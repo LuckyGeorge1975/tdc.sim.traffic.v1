@@ -233,8 +233,8 @@ function readRestriction() {
   const toSeconds = value => { const [h, m] = value.split(':').map(Number); return h*3600+m*60; };
   const start = toSeconds($('closure-start').value), end = toSeconds($('closure-end').value);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) throw Error('Das Sperrende muss nach dem Sperrbeginn liegen.');
-  const {open, approach, regular} = selectedLayout(graph.cells[cell]);
-  return open === regular && approach === regular ? null : {cell, open, approach, start, end, strategy: mergeStrategy};
+  const {open, approach, regular, side} = selectedLayout(graph.cells[cell]);
+  return open === regular && approach === regular ? null : {cell, open, approach, side, start, end, strategy: mergeStrategy, mergeDelay: +$('merge-delay').value};
 }
 
 function currentHeavyShare(cell) {
@@ -266,6 +266,12 @@ function updateScenarioControls() {
     button.setAttribute('aria-pressed', String(button.dataset.open === $('open-lanes').dataset.value));
   }
   for (const button of $('merge-strategies').querySelectorAll('button')) button.disabled = !enabled;
+  $('merge-delay-field').hidden = mergeStrategy !== 'late';
+  $('merge-delay').disabled = !enabled || mergeStrategy !== 'late';
+  $('merge-delay-label').textContent = animationFormat.format(+$('merge-delay').value)+' s';
+  $('strategy-description').textContent = mergeStrategy === 'late' ? 'Am Spurende abbremsen und in eine Lücke anfahren.'
+    : mergeStrategy === 'zipper' ? 'Geschwindigkeiten vorher abstimmen und abwechselnd einfädeln.'
+    : 'Vor der Engstelle auf die verbleibenden Spuren wechseln.';
   $('heavy-share').disabled = !enabled; $('visualize').disabled = !enabled;
   const percentage = Math.round(currentHeavyShare(cell)*100);
   $('heavy-share').value = String(percentage);
@@ -307,7 +313,7 @@ function updateSectionView() {
   }));
   mergeView.setData({id: cell.id, time, regular: cell.lanes, maximum: cell.maxLanes ?? cell.lanes,
     ...layout, strategy: mergeStrategy, heavyShare: currentHeavyShare(cell), length: cell.length,
-    freeSpeed: cell.speed, speed, vehicles, flow});
+    mergeDelay: +$('merge-delay').value, freeSpeed: cell.speed, speed, vehicles, flow});
 }
 
 let debounce = null;
@@ -330,7 +336,7 @@ function requestSimulation() {
     seconds: +$('time').value*60, source: $('source').value, days: dayWeights(selectedDays), restriction: activeRestriction, heavyShare}), 100);
 }
 
-for (const id of ['time', 'source', 'open-lanes', 'closure-start', 'closure-end']) $(id).addEventListener('input', requestSimulation);
+for (const id of ['time', 'source', 'open-lanes', 'closure-start', 'closure-end', 'merge-delay']) $(id).addEventListener('input', requestSimulation);
 $('bottleneck').addEventListener('input', () => { focusSelectedSection(); requestSimulation(); });
 $('open-lanes').addEventListener('click', event => {
   const button = event.target.closest('button[data-open]');
@@ -349,7 +355,8 @@ $('shoulder-enabled').addEventListener('input', () => {
   if (!$('shoulder-enabled').checked) $('open-lanes').dataset.value = String(Math.min(Number($('open-lanes').dataset.value), graph.cells[laneCell].lanes));
   requestSimulation();
 });
-for (const id of ['closure-side', 'road-shift']) $(id).addEventListener('input', updateSectionView);
+$('closure-side').addEventListener('input', requestSimulation);
+$('road-shift').addEventListener('input', updateSectionView);
 for (const button of $('day-buttons').querySelectorAll('button')) button.addEventListener('click', () => {
   const day = Number(button.dataset.day);
   if (selectedDays.has(day)) { if (selectedDays.size === 1) return; selectedDays.delete(day); }

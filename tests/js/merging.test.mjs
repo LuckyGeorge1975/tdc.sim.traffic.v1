@@ -4,6 +4,27 @@ import {laneComposition, chooseMergeOrigin} from '../../src/simulation/merging.j
 import {trafficLayout, roadwayOffset, mergeStages} from '../../src/simulation/traffic-layout.js';
 import {MergeView} from '../../src/visualization/merge-view.js';
 
+test('zipper carries approach speed through the merge while late braking requires a restart', () => {
+  const entrySpeed = strategy => {
+    const view = Object.create(MergeView.prototype);
+    view.data = {...trafficLayout({regular: 2, open: 1}), strategy, heavyShare: 0, mergeDelay: 1,
+      length: 600, vehicles: 0, flow: 3600, freeSpeed: 30, speed: 10};
+    view.reset(); const gate = view.stages[0].gate;
+    view.queues[0].push({...view.createVehicle(0), x: gate-4, v: 8});
+    view.queues[1].push({...view.createVehicle(1), x: gate-100, v: 8});
+    view.tokens[0] = 3;
+    for (let i = 0; i < 100; i++) {
+      view.step(.05);
+      const merged = view.moving.find(v => v.from === 0);
+      if (merged) return {speed: merged.v, clock: view.clock};
+    }
+    throw Error('Vehicle was not served');
+  };
+  const zipper = entrySpeed('zipper'), late = entrySpeed('late');
+  assert.ok(zipper.speed > 5); assert.ok(late.speed < 1);
+  assert.ok(late.clock-zipper.clock >= 1);
+});
+
 test('multiple drops are staggered and each stage joins only two adjacent lanes', () => {
   for (const side of ['left', 'right']) for (const strategy of ['early', 'late', 'zipper']) {
     const plan = trafficLayout({regular: 4, open: 1, side}), stages = mergeStages(plan, strategy);

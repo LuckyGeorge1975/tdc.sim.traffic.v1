@@ -77,6 +77,20 @@ test('selected-day averages use calendar weights and retain independent nonlinea
   assert.ok(Math.abs(average.totals.balanceError) < 1e-8);
 });
 
+test('worker strategy switches recompute late braking losses and retain exact zero-loss replay', async t => {
+  const roads = buildFlowGraph(Array.from({length: 6}, (_, i) => ({id: String(i), fromNode: i, toNode: i+1,
+    length: 500, lanes: 2, kind: 'motorway', maxspeed: '100', road: 'A5'})));
+  const sensor = {...detector, profiles: {weekday: Array.from({length: 24}, () => ({vehicles: 3000, heavyShare: .2}))}};
+  const {compute} = await workerFor(t, {graph: roads, detectors: {bast: [sensor]}});
+  const restriction = {cell: 3, open: 1, approach: 2, side: 'left', start: 300, end: 2400};
+  const zipper = await compute(1, 1800, {restriction: {...restriction, strategy: 'zipper'}});
+  const late = await compute(2, 1800, {restriction: {...restriction, strategy: 'late', mergeDelay: 1}});
+  assert.ok(late.flow[3] < zipper.flow[3]); assert.ok(late.totals.exited < zipper.totals.exited);
+  assert.ok(Math.abs(late.totals.balanceError) < 1e-8);
+  assert.deepEqual(await compute(3, 1800, {restriction: {...restriction, strategy: 'late', mergeDelay: 0}}), zipper);
+  assert.deepEqual(await compute(4, 1800, {restriction: {...restriction, strategy: 'late', mergeDelay: 1}}), late);
+});
+
 test('manual truck shares change the conserved vehicle mixture while preserving requested vehicle volumes', async t => {
   const {compute} = await workerFor(t);
   const cars = await compute(1, 1800, {heavyShare: 0});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildFlowGraph, allocateJunction, bindBoundaryDemand, NetworkSimulation} from '../../src/simulation/traffic-flow.js';
+import {buildFlowGraph, allocateJunction, bindBoundaryDemand, NetworkSimulation, mergeDischarge} from '../../src/simulation/traffic-flow.js';
 
 const segment = (id, fromNode, toNode, extra = {}) => ({id, fromNode, toNode, length: 500, lanes: 1,
   kind: 'motorway', maxspeed: '100', road: 'A5', ...extra});
@@ -10,6 +10,38 @@ const demand = (graph, vehicles = 900, heavyShare = 0) => ({measuredSources: gra
     hours: Array.from({length: 24}, () => ({vehicles, heavyShare}))}))});
 const close = {cell: 1, closed: 1, start: 300, end: 1200};
 const approximately = (a, b, tolerance = 1e-6) => assert.ok(Math.abs(a-b) <= tolerance, `${a} != ${b}`);
+
+test('merge service time activates under load and counts truck lane changes and staggered drops', () => {
+  const config = {nominal: 1, approach: 4, open: 3, critical: 10, occupancy: 15, heavyShare: .25, delay: 1};
+  assert.equal(mergeDischarge({...config, occupancy: 10}), 1);
+  assert.equal(mergeDischarge({...config, delay: 0}), 1);
+  assert.equal(mergeDischarge({...config, open: 4}), 1);
+  assert.equal(mergeDischarge({...config, nominal: 0, open: 0}), 0);
+  const left = mergeDischarge(config), right = mergeDischarge({...config, side: 'right'});
+  assert.ok(right < left && left < 1, 'a braking truck needs more service time than a braking car');
+  assert.ok(mergeDischarge({...config, open: 1}) < left);
+  assert.ok(mergeDischarge({...config, occupancy: 11}) > left);
+});
+
+test('late braking losses change congested network discharge but not sparse demand or zero-loss runs', () => {
+  const graph = buildFlowGraph(chain(6).map(s => ({...s, lanes: 2})));
+  const run = (vehicles, strategy, mergeDelay = 1) => {
+    const sim = new NetworkSimulation(graph, demand(graph, vehicles, .2), {restriction:
+      {cell: 3, open: 1, start: 300, end: 2400, strategy, mergeDelay}});
+    const result = sim.advanceTo(1800); conserved(sim); return {sim, result};
+  };
+  const late = run(3000, 'late'), zipper = run(3000, 'zipper');
+  assert.ok(late.result.totals.exited < zipper.result.totals.exited-50);
+  assert.ok(late.result.totals.waiting+late.result.totals.outside > zipper.result.totals.waiting+zipper.result.totals.outside+50);
+  assert.ok(late.result.flow[3] < zipper.result.flow[3]);
+  assert.equal(late.sim.nominalCapacity(3), zipper.sim.nominalCapacity(3));
+  assert.deepEqual(run(3000, 'late', 0).result, zipper.result);
+  assert.deepEqual(run(500, 'late').result, run(500, 'zipper').result);
+  const checkpoint = late.sim.checkpoint(), future = late.sim.advanceTo(2500);
+  late.sim.restore(checkpoint); assert.deepEqual(late.sim.advanceTo(2500), future);
+  for (const mergeDelay of [-1, 4, NaN]) assert.throws(() => new NetworkSimulation(graph, demand(graph), {restriction:
+    {cell: 3, open: 1, start: 0, end: 60, strategy: 'late', mergeDelay}}));
+});
 
 test('optional approach width is independent of outlet count and expires with the scenario', () => {
   const graph = buildFlowGraph(chain().map(s => ({...s, lanes: 3, maxLanes: 4})));
